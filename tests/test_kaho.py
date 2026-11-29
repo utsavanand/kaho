@@ -765,6 +765,24 @@ class TestLostNegation(unittest.TestCase):
         self.assertFalse(kaho.lost_negation("I do not know", "I don't know"))
         self.assertFalse(kaho.lost_negation("um I can't", "I can't."))
 
+    def test_dropping_a_filler_i_dont_know_is_fine(self):
+        self.assertFalse(kaho.lost_negation(
+            "think of like I don't know like words in other languages",
+            "Think of words in other languages."))
+        self.assertFalse(kaho.lost_negation(
+            "I don't know. I'm not following", "I'm not following."))
+
+    def test_collapsing_a_stuttered_repeat_is_fine(self):
+        self.assertFalse(kaho.lost_negation(
+            "It doesn't have, doesn't have any cleanliness",
+            "It doesn't have any cleanliness."))
+
+    def test_reversing_the_meaning_is_still_caught(self):
+        self.assertTrue(kaho.lost_negation(
+            "what can not be achieved", "What can be achieved?"))
+        self.assertTrue(kaho.lost_negation(
+            "I don't know if it works, I don't know", "I know it works."))
+
 
 class TestAudioDropRules(KahoTestCase):
     """What reaches Whisper, and what is dropped before it can hallucinate."""

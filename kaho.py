@@ -398,13 +398,23 @@ CLEAN_CHECK_PROMPT = (
 # deletes a "not" the meaning hangs on: "what can not be achieved" came back
 # "what can be achieved". Filler in the paste is a nuisance; a reversed
 # sentence is wrong, so a Clean up that loses a negation is thrown away.
+# Filler is not meaning, though: a stutter ("doesn't have, doesn't have")
+# counts once, and a dropped filler "I don't know" is not counted unless the
+# rewrite says "I know" instead.
 NEGATION = re.compile(r"\b(?:not|never|cannot)\b|n't\b", re.IGNORECASE)
+REPEAT = re.compile(r"\b((?:\w[\w']*\W+){0,3}\w[\w']*)\W+\1\b", re.IGNORECASE)
+DONT_KNOW = re.compile(r"\bI (?:don't|do not) know\b", re.IGNORECASE)
+I_KNOW = re.compile(r"\bI (?:do )?know\b", re.IGNORECASE)
 
 
 def lost_negation(before, after):
-    def count(text):
-        return len(NEGATION.findall(text.replace("’", "'")))
-    return count(after) < count(before)
+    before = before.replace("’", "'")
+    after = after.replace("’", "'")
+    while (collapsed := REPEAT.sub(r"\1", before)) != before:
+        before = collapsed
+    discount = max(0, len(DONT_KNOW.findall(before))
+                   - len(DONT_KNOW.findall(after)) - len(I_KNOW.findall(after)))
+    return len(NEGATION.findall(after)) < len(NEGATION.findall(before)) - discount
 
 
 # A wrong skip pastes filler the user asked to have removed; a wrong rewrite
