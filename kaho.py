@@ -399,12 +399,38 @@ CLEAN_CHECK_PROMPT = (
 # "what can be achieved". Filler in the paste is a nuisance; a reversed
 # sentence is wrong, so a Clean up that loses a negation is thrown away.
 NEGATION = re.compile(r"\b(?:not|never|cannot)\b|n't\b", re.IGNORECASE)
+# On 2.4.11 about 7% of Clean ups were thrown away for "losing" a negation
+# that was only filler ("like I don't know like") or a stutter ("doesn't
+# have, doesn't have"). Removing those is the job, so the raw text's repeats
+# are collapsed and a filler "I don't know" the rewrite dropped whole (no
+# "know" left) is not counted.
+FILLER_DONT_KNOW = re.compile(r"\bI (?:don't|do not) know\b", re.IGNORECASE)
+
+
+def _collapse_repeats(text):
+    words = re.findall(r"[\w']+", text)
+    found = True
+    while found:
+        found = False
+        for n in range(4, 0, -1):
+            for i in range(len(words) - 2 * n + 1):
+                if ([w.lower() for w in words[i:i + n]]
+                        == [w.lower() for w in words[i + n:i + 2 * n]]):
+                    del words[i + n:i + 2 * n]
+                    found = True
+                    break
+            if found:
+                break
+    return " ".join(words)
 
 
 def lost_negation(before, after):
-    def count(text):
-        return len(NEGATION.findall(text.replace("’", "'")))
-    return count(after) < count(before)
+    before = _collapse_repeats(before.replace("’", "'"))
+    after = after.replace("’", "'")
+    fillers = len(FILLER_DONT_KNOW.findall(before))
+    knows = len(re.findall(r"\bknow\b", after, re.IGNORECASE))
+    count_before = len(NEGATION.findall(before)) - max(0, fillers - knows)
+    return len(NEGATION.findall(after)) < count_before
 
 
 # A wrong skip pastes filler the user asked to have removed; a wrong rewrite
