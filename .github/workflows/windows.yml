@@ -1,0 +1,114 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, windows-support]
+    paths:
+      - ".github/workflows/windows.yml"
+      - "create-windows-shortcuts.ps1"
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "DESIGN.md"
+      - "cloud.py"
+      - "audio_capture.py"
+      - "install-windows.ps1"
+      - "kaho.py"
+      - "kaho_windows.py"
+      - "requirements-windows*"
+      - "requirements.txt"
+      - "requirements.lock"
+      - "ruff.toml"
+      - "packaging/**"
+      - "run-windows.ps1"
+      - "tests/**"
+      - "tools/**"
+      - "windows_*.py"
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "create-windows-shortcuts.ps1"
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "DESIGN.md"
+      - "cloud.py"
+      - "audio_capture.py"
+      - "install-windows.ps1"
+      - "kaho.py"
+      - "kaho_windows.py"
+      - "requirements-windows*"
+      - "requirements.txt"
+      - "requirements.lock"
+      - "ruff.toml"
+      - "packaging/**"
+      - "run-windows.ps1"
+      - "tests/**"
+      - "tools/**"
+      - "windows_*.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} / Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: x64
+      - name: Verify the runtime lock and install through the Windows installer
+        run: .\install-windows.ps1
+      - name: Verify shortcut setup is repeatable
+        run: .\create-windows-shortcuts.ps1
+      - name: Install pinned linter
+        run: .\.venv\Scripts\python.exe -m pip install ruff==0.16.5
+      - name: Lint
+        run: .\.venv\Scripts\python.exe -m ruff check . packaging/Kaho.spec packaging/Kaho-windows.spec
+      - name: Verify documentation labels
+        run: .\.venv\Scripts\python.exe -X utf8 tools/check_docs_sync.py
+      - name: Verify Windows entry point imports
+        run: .\.venv\Scripts\python.exe -X utf8 kaho_windows.py --help
+      - name: Verify native runtime dependencies import without starting devices
+        run: |
+          .\.venv\Scripts\python.exe -c "import av, ctranslate2, faster_whisper, huggingface_hub, llama_cpp, numpy, onnxruntime, PIL, pynput, pystray, sounddevice, tkinter, uiautomation, win32api; print('Windows runtime imports OK')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip check
+      - name: Run Windows regression suite
+        run: .\.venv\Scripts\python.exe -X utf8 -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_cloud -v
+      - name: Verify native engines, Tk and subprocess startup without recording
+        run: .\.venv\Scripts\python.exe kaho_windows.py --self-test "$env:RUNNER_TEMP\kaho-source-smoke.json"
+
+  package:
+    name: Standalone Windows x64 candidate
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Build unsigned portable ZIP and verify frozen and relocated startup
+        run: .\packaging\release-windows.ps1 -Python (Get-Command python).Source
+      - name: Upload unsigned candidate and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Kaho-windows-x64-unsigned
+          path: |
+            build-release/windows/*.zip
+            build-release/windows/*.sha256
+          if-no-files-found: error
+          retention-days: 14
