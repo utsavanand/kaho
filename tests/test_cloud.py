@@ -155,6 +155,26 @@ class TestChat(unittest.TestCase):
             self.assertEqual(cloud.chat("openai", "k", "gpt-5.1", "p"), "Done.")
         self.assertEqual(json.loads(urlopen.call_args.args[0].data)["reasoning_effort"], "none")
 
+    def test_incomplete_provider_response_is_rejected(self):
+        for provider, body in (
+            ("openai", {"choices": [{"finish_reason": "length", "message": {"content": "Partial"}}]}),
+            ("anthropic", {"stop_reason": "max_tokens", "content": [{"text": "Partial"}]}),
+        ):
+            with self.subTest(provider=provider):
+                request = mock.Mock(return_value=body)
+                with self.assertRaisesRegex(cloud.CloudError, "incomplete"):
+                    cloud.chat(provider, "synthetic", "model", "prompt", request=request)
+                request.assert_called_once()
+
+    def test_platform_transport_keeps_provider_protocol_without_global_patching(self):
+        request = mock.Mock(return_value={"choices": [{"message": {"content": "Complete"},
+                                                       "finish_reason": "stop"}]})
+        with mock.patch.object(cloud, "_request") as default:
+            self.assertEqual(cloud.chat("custom", "synthetic", "model", "prompt",
+                                        custom_url="https://example.test/v1", request=request), "Complete")
+        default.assert_not_called()
+        self.assertEqual(request.call_args.args[0], "https://example.test/v1/chat/completions")
+
     def test_a_model_that_rejects_it_gets_the_next_setting_and_keeps_it(self):
         ok = json.dumps({"choices": [{"message": {"content": "Done."}}]}).encode()
         reads = iter([ok, ok])
