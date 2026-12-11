@@ -267,23 +267,26 @@ class WindowsUITests(unittest.TestCase):
                                      self.root.winfo_rooty() + self.root.winfo_height())
 
     def test_settings_controls_fit_all_tabs_at_minimum_size(self):
-        window = self.ui.settings()
-        window.geometry("580x690")
-        notebook = next(widget for widget in descendants(window) if isinstance(widget, ttk.Notebook))
-        backend = next(widget for widget in descendants(window)
-                       if isinstance(widget, ttk.Combobox) and "OpenAI" in widget.cget("values"))
-        backend.set("OpenAI")
-        for index in range(4):
-            notebook.select(index)
-            self.root.update()
-            for widget in descendants(window):
-                if isinstance(widget, (ttk.Button, ttk.Entry, ttk.Combobox, ttk.Checkbutton)):
-                    if not widget.winfo_ismapped():
-                        continue
-                    with self.subTest(tab=index, widget=widget):
-                        self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight())
-                        self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(),
-                                             window.winfo_rooty() + window.winfo_height())
+        for remote_session in (False, True):
+            self.ui.remote_session = remote_session
+            window = self.ui.settings()
+            window.geometry("580x690")
+            notebook = next(widget for widget in descendants(window) if isinstance(widget, ttk.Notebook))
+            backend = next(widget for widget in descendants(window)
+                           if isinstance(widget, ttk.Combobox) and "OpenAI" in widget.cget("values"))
+            backend.set("OpenAI")
+            for index in range(4):
+                notebook.select(index)
+                self.root.update()
+                for widget in descendants(window):
+                    if isinstance(widget, (ttk.Button, ttk.Entry, ttk.Combobox, ttk.Checkbutton)):
+                        if not widget.winfo_ismapped():
+                            continue
+                        with self.subTest(remote_session=remote_session, tab=index, widget=widget):
+                            self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight())
+                            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(),
+                                                 window.winfo_rooty() + window.winfo_height())
+            window.destroy()
 
     def test_waveform_responds_to_audio_and_instruction_replaces_it(self):
         self.app.state = "recording"

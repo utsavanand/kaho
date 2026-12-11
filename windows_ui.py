@@ -742,6 +742,8 @@ class UI:
         ttk.Label(footer, text=f"Kaho {VERSION}", style="Muted.TLabel").pack(side="left")
         ttk.Button(footer, text="Save settings", style="Accent.TButton", command=save).pack(side="right")
         ttk.Button(footer, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 8))
+        window.update_idletasks()
+        window.minsize(max(580, window.winfo_reqwidth()), max(690, window.winfo_reqheight()))
         return window
 
     def diagnostics(self):
