@@ -9,7 +9,7 @@ Create a Homebrew tap so people can install Kaho with one command.
    - sha256: download the asset and compute it (`shasum -a 256`)
    - version "2.0.0"
    - name "Kaho"; desc "Local voice dictation for macOS — hold a key, speak, release"
-   - homepage "https://kaho.utsava.xyz"
+   - homepage "https://kaho.utsava.dev"
    - depends_on macos: ">= :sonoma" (app is Apple Silicon only)
    - app "Kaho.app"
    - zap trash: ["~/Library/Application Support/Kaho", "~/Library/Logs/Kaho.log"]

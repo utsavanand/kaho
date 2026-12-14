@@ -9,7 +9,7 @@ straight to the developer. It shipped in 2.4.10 (#33).
 Kaho (Report a Bug… form)
   │  POST JSON {version, description, email, diagnostics, log?}
   ▼
-https://kaho.utsava.xyz/api/kaho-report                    ← tried first
+https://kaho.utsava.dev/api/kaho-report                    ← tried first
 https://my-digital-card-three.vercel.app/api/kaho-report   ← fallback
   │  Vercel serverless function (my-digital-card repo, api/kaho-report.js)
   │  uses KAHO_REPORTS_TOKEN (Vercel env var, Production)
@@ -22,9 +22,11 @@ GitHub emails the owner (repo owners watch their repos by default)
 If sending fails, Kaho offers the old Mail draft instead.
 
 Why two addresses: Spectrum's "Security Shield" filter (run by CUJO)
-blocks all of `utsava.xyz` for its customers, redirecting to
-`block.charter-prod.hosted.cujo.io`. Vercel's own `.vercel.app` name for
-the site gets through.
+blocked all of `utsava.xyz`, the site's old domain, for its customers,
+redirecting to `block.charter-prod.hosted.cujo.io`. Up to 2.4.11 Kaho tried
+`kaho.utsava.xyz` first; it now tries `kaho.utsava.dev`. Vercel's own
+`.vercel.app` name for the site stays as the fallback in case a filter
+blocks a domain again.
 
 ## How it was set up
 

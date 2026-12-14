@@ -546,7 +546,7 @@ TITLES = {"loading": "…", "ready": "🎙", "recording": "🔴", "error": "⚠�
 # CHANGELOG.md disagrees — the Kaho.spec copy had silently sat at 1.7.3 for six
 # releases, which is what a bundle built without KAHO_VERSION would have shipped.
 APP_VERSION = "2.4.11"
-WEBSITE_URL = "https://kaho.utsava.xyz/"
+WEBSITE_URL = "https://kaho.utsava.dev/"
 RELEASE_NOTES_URL = f"https://github.com/utsavanand/kaho/releases/tag/v{APP_VERSION}"
 # Asked at launch and then once a day, only for the latest version number.
 # GitHub's public API needs no account; nothing about the user is sent.
@@ -554,10 +554,11 @@ LATEST_RELEASE_API = "https://api.github.com/repos/utsavanand/kaho/releases/late
 UPDATE_INTERVAL_SECONDS = 24 * 60 * 60
 BUG_REPORT_EMAIL = "getutsava@gmail.com"
 # Report a Bug posts here (the website's /api/kaho-report), which files it as
-# an issue in a private repo. Tried in order: some ISP security filters block
-# utsava.xyz outright, and Vercel's own name for the site gets through.
+# an issue in a private repo. Tried in order: the site lives at kaho.utsava.dev,
+# and Vercel's own name for it is the fallback if a filter blocks that domain
+# (some ISP security filters blocked all of utsava.xyz, the old one).
 REPORT_URLS = (
-    "https://kaho.utsava.xyz/api/kaho-report",
+    "https://kaho.utsava.dev/api/kaho-report",
     "https://my-digital-card-three.vercel.app/api/kaho-report",
 )
 REPORT_LOG_LINES = 300

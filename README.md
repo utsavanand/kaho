@@ -13,7 +13,7 @@
   </p>
 
   <p><a href="https://github.com/utsavanand/kaho/releases/latest"><strong>Download for macOS</strong></a>
-  · <a href="https://kaho.utsava.xyz">kaho.utsava.xyz</a>
+  · <a href="https://kaho.utsava.dev">kaho.utsava.dev</a>
   · <a href="https://github.com/utsavanand/kaho/releases/download/v1.7.8/sotto-explainer.mp4">3-minute explainer video</a></p>
 </div>
 
