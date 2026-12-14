@@ -308,17 +308,20 @@ def _reasoning_variants(provider, model):
     return _REASONING.get(provider, ({},))
 
 
-def chat(provider, key, model, prompt, custom_url="", context=None):
+def chat(provider, key, model, prompt, custom_url="", context=None, *, request=None):
     """One prompt to a cloud model. Returns the text. Raises CloudError."""
+    request = request or _request
     base = base_url(provider, custom_url)
     if not base or not model:
         raise CloudError("endpoint or model not set")
     if provider == "anthropic":
         body = {"model": model, "max_tokens": 4096,
                 "messages": [{"role": "user", "content": prompt}]}
-        data = _request(f"{base}/messages", _headers(provider, key),
-                        json.dumps(body).encode(), context=context)
+        data = request(f"{base}/messages", _headers(provider, key),
+                       json.dumps(body).encode(), context=context)
         try:
+            if data.get("stop_reason") not in (None, "end_turn", "stop_sequence"):
+                raise CloudError("incomplete rewrite")
             return "".join(b.get("text", "") for b in data["content"]).strip()
         except (KeyError, TypeError, AttributeError):
             raise CloudError("unexpected response shape") from None
@@ -329,8 +332,8 @@ def chat(provider, key, model, prompt, custom_url="", context=None):
         body = {"model": model, "messages": [{"role": "user", "content": prompt}],
                 **variants[i]}
         try:
-            data = _request(f"{base}/chat/completions", _headers(provider, key),
-                            json.dumps(body).encode(), context=context)
+            data = request(f"{base}/chat/completions", _headers(provider, key),
+                           json.dumps(body).encode(), context=context)
         except CloudError as e:
             # A 400 is the model refusing the reasoning setting; anything
             # else (auth, network, overload) would fail the same way again
@@ -339,6 +342,8 @@ def chat(provider, key, model, prompt, custom_url="", context=None):
             raise
         _reasoning_choice[(provider, model)] = i
         try:
+            if data["choices"][0].get("finish_reason") not in (None, "stop"):
+                raise CloudError("incomplete rewrite")
             return data["choices"][0]["message"]["content"].strip()
         except (KeyError, IndexError, TypeError, AttributeError):
             # AttributeError: "content": null gives None.strip()

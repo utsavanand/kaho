@@ -1,0 +1,43 @@
+Kaho for Windows x64 - portable preview
+=====================================
+Read BUILD-INFO.json for the exact version and launcher signing status.
+An UNSIGNED build has no publisher authentication. Windows SmartScreen or your
+organization's policy may block it. A SHA256 match detects changed bytes, not
+publisher identity. Do not disable system-wide security controls.
+
+No Python installation or administrator privileges are required. Extract the
+ENTIRE ZIP to a stable, user-owned folder, for example:
+  %LOCALAPPDATA%\Programs\Kaho
+Run Kaho.exe there. Keep _internal beside it. Do not run inside the ZIP or copy
+only the EXE. For upgrades, quit Kaho and extract to a new folder; do not merge
+old and new _internal contents.
+
+Optional Start-menu shortcut, from PowerShell in the extracted folder:
+  powershell -NoProfile -File .\portable-shortcut.ps1 -Action Install
+Preview without changing shortcuts by adding -WhatIf. Respect local script
+execution policy; no policy changes are made by this package. This adds only a
+current-user shortcut, not startup registration or a machine-wide install.
+If you move the folder, first remove its old shortcut and then create it again.
+
+Uninstall:
+  1. Quit Kaho from the tray.
+  2. Run: powershell -NoProfile -File .\portable-shortcut.ps1 -Action Uninstall
+  3. Delete the extracted folder.
+The helper only removes a shortcut pointing to this exact folder. It deliberately
+keeps settings/history, Windows Credential Manager entries, and shared model
+caches. Use Kaho settings to clear personal data/keys before removing the app;
+review your model cache separately rather than deleting other apps' downloads.
+
+Bundled: CPython 3.12, Tcl/Tk, faster-whisper/CTranslate2, llama-cpp, PortAudio,
+NumPy, pywin32, UI Automation, pynput, pystray/Pillow, and runtime dependencies.
+Dependency license notices are under _internal and THIRD-PARTY-NOTICES.
+Not bundled: speech/rewrite model weights, user profiles, recordings, history,
+credentials, development venvs or build caches. Model download requires network
+access on first use; cloud providers remain opt-in with your own credentials.
+
+This is a CPU-oriented x64 build. GPU acceleration and a clean-PC/Windows-version
+compatibility matrix are not certified. Frozen import/native/Tk/process-spawn
+checks do not validate microphone hardware, hotkeys, real dictation or pasting.
+To repeat the no-microphone/no-clipboard smoke test:
+  Start-Process .\Kaho.exe -ArgumentList '--self-test "report.json"' -Wait
+The JSON report and process exit code indicate success/failure.

@@ -1,5 +1,42 @@
 # Packaging
 
+## Windows x64 portable preview
+
+`release-windows.ps1` builds a **standalone one-directory** Windows package:
+
+```powershell
+.\packaging\release-windows.ps1
+# Optional existing current-user signing certificate and Windows SDK tool:
+.\packaging\release-windows.ps1 -Sign -CertificateThumbprint <thumbprint> -SignTool 'C:\path\signtool.exe'
+```
+
+Requires base x64 CPython 3.12 with Tcl/Tk (`py -3.12`, or `-Python` with its
+full path), not the active `.venv`. Each invocation creates a new isolated
+build venv, installs the runtime lock plus `requirements-windows-build.lock`
+with required hashes and binary wheels only, and uses `Kaho-windows.spec`.
+It does not copy the repository, user profile, credentials or model cache.
+The tiny upstream VAD ONNX asset is required runtime data; downloaded speech
+and rewrite weights are not bundled. Existing macOS packaging is unchanged.
+
+Outputs are in `build-release\windows`: the clearly named `*-unsigned.zip`
+(or `*-signed-launcher.zip`), archive SHA256 sidecar, unpacked package with a
+per-file SHA256 manifest, and two local smoke reports. Signing is opt-in and
+fails closed if the existing certificate/tool is unavailable or verification
+fails. Only `Kaho.exe` receives the publisher signature; dependencies retain
+their upstream signatures, if any. Nothing is uploaded or installed.
+
+The script checks frozen imports/native loads, hidden Tk and process spawning
+without microphone/clipboard/profile access, then repeats the smoke test after
+extracting the ZIP into a different path containing spaces and verifies every
+extracted file hash. Successful builds remove their venv and intermediates;
+failed builds retain diagnostics under ignored `build-windows` and remove
+partial release outputs. Move prior release outputs aside before rebuilding.
+
+See [`WINDOWS-PORTABLE.txt`](WINDOWS-PORTABLE.txt) for extraction, optional
+per-user Start shortcut and removal instructions. The build never invokes the
+shortcut helper. This is a CPU preview, not clean-PC/hardware certification;
+unsigned builds may be blocked by SmartScreen or organizational policy.
+
 Two ways to get Kaho, for two different audiences.
 
 ## `install.sh` — build from source
