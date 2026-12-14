@@ -302,6 +302,29 @@ class ProcessingTests(unittest.TestCase):
         self.assertEqual(worker.events.get()[0], "phase")
         self.assertEqual(worker.events.get()[0], "selection_needed")
 
+    def test_unrecognized_instruction_preserves_message_with_warning(self):
+        import numpy as np
+
+        worker = windows.Worker(Settings(), queue.Queue())
+        job = self.job()
+        job.spans = [(8000, 16000)]
+        with mock.patch.object(windows, "transcribe", side_effect=["", "The meeting is Thursday."]):
+            self.assertEqual(worker.process_audio(mock.Mock(), np.ones(16000), job),
+                             "The meeting is Thursday.")
+        self.assertIn("Instruction not understood", job.warning)
+
+    def test_rewrite_failure_warning_reaches_recording_result(self):
+        import numpy as np
+
+        worker = windows.Worker(Settings(), queue.Queue())
+        job = self.job()
+        job.spans = [(8000, 16000)]
+        with (mock.patch.object(windows, "transcribe", side_effect=["Make it formal.", "Hello."]),
+              mock.patch.object(worker.rewriter, "load", side_effect=OSError("private detail"))):
+            self.assertEqual(worker.process_audio(mock.Mock(), np.ones(16000), job), "Hello.")
+        self.assertIn("Rewrite unavailable", job.warning)
+        self.assertNotIn("private detail", job.warning)
+
     def test_protected_context_never_reaches_inference(self):
         import numpy as np
 
@@ -424,6 +447,22 @@ class RewriteTests(unittest.TestCase):
             self.assertEqual(rewriter.rewrite("Thursday.", Settings(), "Change to Friday."), "Friday.")
         prompt = model.create_chat_completion.call_args.kwargs["messages"][0]["content"]
         self.assertIn("Change to Friday.", prompt)
+
+    def test_instruction_can_expand_a_short_message_without_truncation(self):
+        rewriter = Rewriter()
+        expanded = "\n".join(f"{index}. Please note that the meeting is scheduled for Thursday."
+                             for index in range(1, 26))
+        model = self.model([])
+
+        def completion(**kwargs):
+            fits = len(model.tokenize(expanded.encode("utf-8"))) <= kwargs["max_tokens"]
+            yield {"choices": [{"delta": {"content": expanded if fits else "Partial list."}}]}
+            yield {"choices": [{"delta": {}, "finish_reason": "stop" if fits else "length"}]}
+
+        model.create_chat_completion.side_effect = completion
+        with mock.patch.object(rewriter, "load", return_value=model):
+            self.assertEqual(rewriter.rewrite("The meeting is Thursday.", Settings(),
+                                             "Give me twenty-five alternative phrasings."), expanded)
 
     def test_cancel_during_stream_does_not_return_partial_output(self):
         cancel = threading.Event()

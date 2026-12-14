@@ -204,7 +204,15 @@ def simulate_instructions():
             assert all(word in text.casefold() for word in ("draft", "friday")), text
             assert not any(word in text.casefold() for word in ("rewrite", "paragraph")), text
             print(f"PASS: Rewrite Off still applies the prompt to speech before and after it:\n{text}", flush=True)
-        print("3 instruction-only checks passed; no microphone, clipboard or native keyboard input used.",
+            expanded = worker.rewriter.rewrite(
+                "The meeting is Thursday.", worker.options,
+                "Give me twenty-five numbered alternative phrasings of this message. "
+                "Each item must be a complete sentence. Keep Thursday unchanged.",
+            )
+            items = [line for line in expanded.splitlines() if line.partition(".")[0].isdigit()]
+            assert len(items) == 25 and not worker.rewriter.warning, expanded
+            print("PASS: a spoken instruction can expand a short message without truncation.", flush=True)
+        print("4 instruction-only checks passed; no microphone, clipboard or native keyboard input used.",
               flush=True)
     finally:
         if worker.rewriter.model is not None:

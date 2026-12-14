@@ -427,7 +427,7 @@ Isolated install/reinstall, native imports and the regression suite were verifie
 on Python 3.12. Hash/dependency compatibility was checked for 3.11-3.13, but native
 execution on 3.11/3.13 and fresh physical machines remains a CI/acceptance gate.
 
-The Windows frontend passed **122 automated tests and 5 audio-only real-Whisper
+The Windows frontend passed **126 automated tests and 5 audio-only real-Whisper
 checks**: ordinary speech, two quiet speech levels, silence and quiet background
 noise. These checks do not open the microphone or touch the clipboard/keyboard.
 Automated tests also cover AltGr alias handling, named microphone selection, keyboard-hook
@@ -436,12 +436,15 @@ Combined-mode tests cover the tap/hold boundary, repeat-key debouncing, cancella
 unavailable-state recovery, and Right Shift prompt spans with both recording gestures.
 Regression coverage also checks stopping during blocked preview inference,
 known-empty versus unavailable selections, and incomplete/oversized rewrites.
+Unrecognized instructions and failed rewrites keep a warning in the final status
+and diagnostic log, without logging the instruction or transcript.
 
-The instruction-only run passed **3 real-model checks** with Right Alt recording
+The instruction-only run passed **4 real-model checks** with Right Alt recording
 and Right Shift prompts: one start/stop with a marked instruction span, separate
 instruction transcription, and a two-paragraph rewrite of speech before and after
-the prompt even with Rewrite Off. It uses synthetic audio and no native keyboard,
-microphone or clipboard.
+the prompt even with Rewrite Off, plus expansion of a short message into 25
+numbered alternatives. It uses synthetic audio and no native keyboard, microphone
+or clipboard.
 
 The earlier full integration run passed **78 simulation checks**.
 An additional 30-round native clipboard restoration stress test passed

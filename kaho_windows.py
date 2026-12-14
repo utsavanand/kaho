@@ -40,6 +40,7 @@ class Job:
     instruction_start: int | None = None
     selection: str = ""
     instruction: str = ""
+    warning: str = ""
     parts: list = field(default_factory=list)
     preview_end: int = 0
     context: object = None
@@ -202,6 +203,8 @@ class Worker:
         message, instruction = split_audio(audio, job.spans)
         if len(instruction):
             job.instruction = transcribe(model, instruction, settings.language, ", ".join(job.dictionary))
+        if job.spans and not job.instruction:
+            job.warning = "Instruction not understood; no spoken edit was applied."
         if job.cancelled.is_set():
             return ""
         # Preview boundaries can cut words in half. Decode the complete message
@@ -219,8 +222,13 @@ class Worker:
             text = job.selection
         if text and (job.instruction or settings.rewrite != "off"):
             self.events.put(("phase", job, "Rewriting..."))
-            text = self.rewriter.rewrite(text, settings, job.instruction, job.cancelled)
+            text = self.rewrite(text, job)
         return text
+
+    def rewrite(self, text, job):
+        result = self.rewriter.rewrite(text, job.settings or self.options, job.instruction, job.cancelled)
+        job.warning = " ".join(message for message in (job.warning, self.rewriter.warning) if message)
+        return result
 
     def preview(self, model, job):
         if not self.capture or job.spans or job.instruction_start is not None:
@@ -303,7 +311,7 @@ class Worker:
                         self.events.put(("result", job, text))
                         self.active_job = None
                 elif command == "edit" and job is self.active_job:
-                    text = self.rewriter.rewrite(job.selection, job.settings, job.instruction, job.cancelled)
+                    text = self.rewrite(job.selection, job)
                     self.events.put(("result", job, text))
                     self.active_job = None
             except Exception as error:  # noqa: BLE001 - isolate recordings, never log content/credentials
@@ -473,6 +481,9 @@ class App:
                 except OSError:
                     self.status.set("Transcript available, but history could not be saved.")
             self.store.log("Dictation completed.")
+        if job.warning and not error and not job.cancelled.is_set():
+            self.status.set(f"{self.status.get()} {job.warning}")
+            self.store.log(job.warning)
         self.ui.update_overlay(self.status.get())
         self.root.after(2000, lambda: self.ui.hide_overlay() if self.state == "ready" else None)
 

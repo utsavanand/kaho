@@ -386,6 +386,18 @@ class AppStateTests(unittest.TestCase):
         self.assertIn("Modifier key still held", app.status.set.call_args.args[0])
         self.assertEqual(app.state, "ready")
 
+    def test_instruction_warning_survives_successful_delivery(self):
+        app = self.paste_app()
+        app.desktop.can_paste.return_value = True
+        app.job.warning = "Instruction not understood; no spoken edit was applied."
+        app.status.get.side_effect = lambda: app.status.set.call_args.args[0]
+        with mock.patch.object(windows, "deliver", return_value=True):
+            app.on_result(app.job, "Synthetic transcript.")
+        self.assertIn("Pasted", app.status.get())
+        self.assertIn(app.job.warning, app.status.get())
+        self.assertEqual(app.last_text, "Synthetic transcript.")
+        app.store.log.assert_any_call(app.job.warning)
+
     def test_focus_loss_during_wait_copies_without_pasting_into_new_window(self):
         app = self.paste_app()
         with mock.patch.object(windows, "deliver") as deliver:

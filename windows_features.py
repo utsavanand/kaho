@@ -299,6 +299,11 @@ class Rewriter:
         self.model = None
         self.status = status
         self.credentials = Credentials()
+        self.warning = ""
+
+    def warn(self, message):
+        self.warning = message
+        self.status(message)
 
     def load(self, offline=False):
         if self.model is None:
@@ -336,6 +341,7 @@ class Rewriter:
         return cloud.chat(settings.backend, key, model, prompt, custom_url=url, request=request)
 
     def rewrite(self, text, settings, instruction="", cancelled=None):
+        self.warning = ""
         if not text or (settings.rewrite == "off" and not instruction):
             return text
         if cancelled is not None and cancelled.is_set():
@@ -370,11 +376,13 @@ class Rewriter:
                 # Reserve room for the ChatML role/template tokens, not just prompt text.
                 available = model.n_ctx() - prompt_tokens - 64
                 if available < 128:
-                    self.status("Text exceeds the local rewrite context; keeping the original text.")
+                    self.warn("Text exceeds the local rewrite context; keeping the original text.")
                     return text
+                # Spoken edits can expand a short message rather than just clean it up.
+                output_budget = 4096 if instruction else max(128, text_tokens * 2)
                 stream = model.create_chat_completion(
                     messages=[{"role": "user", "content": prompt}], temperature=0,
-                    max_tokens=min(4096, max(128, text_tokens * 2), available),
+                    max_tokens=min(4096, output_budget, available),
                     stream=True,
                 )
                 pieces, finish_reason = [], None
@@ -389,12 +397,16 @@ class Rewriter:
                 finally:
                     stream.close()
                 if finish_reason != "stop":
-                    self.status("Rewrite incomplete; keeping the original text.")
+                    self.warn("Rewrite incomplete; keeping the original text.")
                     return text
                 output = "".join(pieces).strip()
         except Exception:  # noqa: BLE001 - a rewrite failure must not lose the original words
-            self.status("Rewrite unavailable; keeping the original text.")
+            self.warn("Rewrite unavailable; keeping the original text.")
             return text
-        if not output or (settings.rewrite == "clean" and not instruction and lost_negation(text, output)):
+        if not output:
+            self.warn("Rewrite returned no text; keeping the original text.")
+            return text
+        if settings.rewrite == "clean" and not instruction and lost_negation(text, output):
+            self.warn("Rewrite changed a negation; keeping the original text.")
             return text
         return output
