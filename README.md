@@ -43,6 +43,23 @@ telemetry.
   see **Cloud AI** below. Nothing is sent unless you pick a provider.)
 - **Small** — one Python file, eight dependencies
 
+## Windows (experimental source port)
+
+The upstream DMG, Homebrew install, and `kaho.py` require macOS. This branch
+includes a separate Windows CPU-based frontend: run
+`.\install-windows.ps1`, then open **Kaho** from Start or the desktop shortcut.
+Existing source installs can add the shortcuts with `.\create-windows-shortcuts.ps1`.
+Click **Start recording**, or hold
+**Right Alt** to dictate into another app.
+It includes hands-free recording, a tray/recording overlay, dictionary and
+screen context, spoken edits, local/cloud rewriting, settings, and history.
+See [Windows setup, parity matrix, and simulation](docs/windows.md) for verified
+coverage and remaining differences: different speech engine/CPU performance,
+Windows-specific desktop restrictions, and an
+[unsigned portable package](docs/windows.md#portable-windows-package) that does
+not require Python on the destination PC. The macOS
+installation steps and performance claims below do not apply to Windows.
+
 ## The menu
 
 Recent transcripts (click to copy), your hotkey, rewrite mode, history,

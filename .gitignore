@@ -8,3 +8,4 @@ build-release/
 build-venv/
 .claude/
 build-bench/
+build-windows/
