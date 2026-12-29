@@ -245,6 +245,30 @@ class TranscriptionTests(unittest.TestCase):
 
 
 class AppStateTests(unittest.TestCase):
+    def test_update_notice_does_not_hide_startup_progress_or_error(self):
+        for state in ("loading", "error", "recording", "working"):
+            app = self.app()
+            app.state = state
+            app.on_key("update", "v2.4.11")
+            app.status.set.assert_not_called()
+        app = self.app()
+        app.on_key("update", "v2.4.11")
+        self.assertIn("Upstream release", app.status.set.call_args.args[0])
+
+    def test_model_error_survives_later_update_result(self):
+        app = self.app()
+        app.state = "loading"
+        app.keys, app.events = queue.Queue(), queue.Queue()
+        app.listener = mock.Mock()
+        app.events.put(("load_error", None, "Speech model is not cached"))
+        app.poll()
+        self.assertEqual(app.state, "error")
+        self.assertIn("not cached", app.startup_error)
+        app.status.reset_mock()
+        app.keys.put(("update", "v2.4.11"))
+        app.poll()
+        app.status.set.assert_not_called()
+
     def app(self):
         app = windows.App.__new__(windows.App)
         app.root = mock.Mock()
@@ -372,6 +396,49 @@ class AppStateTests(unittest.TestCase):
             deliver.assert_called_once()
         self.assertEqual(app.state, "ready")
         app.store.append_history.assert_called_once_with("Synthetic transcript.")
+
+    def test_replayed_result_pastes_and_saves_history_only_once(self):
+        app = self.paste_app()
+        app.desktop.can_paste.return_value = True
+        with mock.patch.object(windows, "deliver", return_value=True) as deliver:
+            app.on_result(app.job, "First transcript.")
+            app.on_result(app.job, "Different transcript for the same recording.")
+        deliver.assert_called_once()
+        self.assertEqual(app.last_text, "First transcript.")
+        app.store.append_history.assert_called_once_with("First transcript.")
+
+    def test_overlapping_modifier_wait_callbacks_cannot_deliver_twice(self):
+        app = self.paste_app()
+        with mock.patch.object(windows, "deliver", return_value=True) as deliver:
+            app.on_result(app.job, "First transcript.")
+            first = app.root.after.call_args.args[1]
+            app.on_result(app.job, "Different transcript for the same recording.")
+            second = app.root.after.call_args.args[1]
+            app.desktop.can_paste.return_value = True
+            first()
+            second()
+        deliver.assert_called_once()
+        app.store.append_history.assert_called_once_with("First transcript.")
+
+    def test_paste_failure_is_not_automatically_retried_for_the_same_job(self):
+        app = self.paste_app()
+        app.desktop.can_paste.return_value = True
+        with mock.patch.object(windows, "deliver", side_effect=RuntimeError("Possibly partially inserted")) as deliver:
+            app.on_result(app.job, "Synthetic transcript.")
+            app.on_result(app.job, "Synthetic transcript.")
+        deliver.assert_called_once()
+        self.assertIn("Paste failed", app.status.set.call_args.args[0])
+
+    def test_identical_text_from_two_distinct_recordings_is_not_suppressed(self):
+        app = self.paste_app()
+        app.desktop.can_paste.return_value = True
+        with mock.patch.object(windows, "deliver", return_value=True) as deliver:
+            app.on_result(app.job, "Repeat this intentionally.")
+            app.start(123)
+            app.stop()
+            app.on_result(app.job, "Repeat this intentionally.")
+        self.assertEqual(deliver.call_count, 2)
+        self.assertEqual(app.store.append_history.call_count, 2)
 
     def test_modifier_timeout_copies_without_injecting_keys(self):
         app = self.paste_app()
@@ -580,6 +647,29 @@ class AppStateTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        loader = mock.patch.object(windows, "load_model", return_value=(mock.Mock(), "Test engine"))
+        loader.start()
+        self.addCleanup(loader.stop)
+
+    def test_startup_events_precede_ready_and_failure_never_reports_ready(self):
+        for fail in (False, True):
+            worker = self.worker()
+            worker.commands.put(("quit", None))
+
+            def load(settings, progress, fail=fail):
+                progress("Checking cache")
+                progress("Loading model")
+                if fail:
+                    raise RuntimeError("Model unavailable")
+                return mock.Mock(), "Test engine"
+
+            with mock.patch.object(windows, "load_model", side_effect=load):
+                worker.run()
+            events = list(worker.events.queue)
+            self.assertEqual([event[0] for event in events],
+                             ["startup", "startup", "load_error" if fail else "ready"])
+
     def worker(self):
         options = windows.parse_args(["--offline"])
         return windows.Worker(options, queue.Queue())

@@ -85,7 +85,7 @@ $oldTmp = $env:TMP
 $complete = $false
 $sourceHashes = @{}
 foreach ($source in @('kaho_windows.py', 'windows_capture.py', 'windows_desktop.py',
-        'windows_features.py', 'windows_ui.py', 'windows_smoke.py', 'cloud.py')) {
+        'windows_features.py', 'windows_ui.py', 'windows_smoke.py', 'windows_speech.py', 'windows_rewrite.py', 'cloud.py')) {
     $sourceHashes[$source] = (Get-FileHash -LiteralPath (Join-Path $root $source)).Hash.ToLowerInvariant()
 }
 try {
@@ -99,6 +99,9 @@ try {
         '-r', (Join-Path $root 'requirements-windows-py312.lock'),
         '-r', (Join-Path $PSScriptRoot 'requirements-windows-build.lock'))
     Invoke-Checked $pythonBuild @('-I', '-m', 'pip', '--isolated', 'check')
+    Invoke-Checked $pythonBuild @('-I', (Join-Path $root 'tools\speech_benchmark\build.py'),
+        '--runtime-only', '--fetch')
+    Invoke-Checked $pythonBuild @('-I', (Join-Path $root 'tools\rewrite_runtime\build.py'), '--fetch')
     $assets = Join-Path $work 'assets'
     Invoke-Checked $pythonBuild @('-I', (Join-Path $PSScriptRoot 'windows-build-assets.py'), $root, $assets)
     $env:KAHO_WINDOWS_ICON = Join-Path $assets 'Kaho.ico'

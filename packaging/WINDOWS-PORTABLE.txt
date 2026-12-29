@@ -35,7 +35,24 @@ Not bundled: speech/rewrite model weights, user profiles, recordings, history,
 credentials, development venvs or build caches. Model download requires network
 access on first use; cloud providers remain opt-in with your own credentials.
 
-This is a CPU-oriented x64 build. GPU acceleration and a clean-PC/Windows-version
+Automatic speech selection uses native whisper.cpp on ARM64 and CTranslate2 on
+Intel/AMD x64. Settings > Advanced > Speech engine overrides this after restart.
+The UI and other dependencies remain x64. Native helpers and licenses are under
+_internal\native-speech. Speech weights are downloaded separately on first use.
+Long-recording performance on ARM64 remains variable; this is not a latency guarantee.
+
+Local rewriting and spoken edits also run natively on ARM64; Intel/AMD keeps the
+optimized x64 rewrite engine. Both reuse the same cached Qwen3 4B model.
+The native rewrite helpers/licenses are under _internal\native-rewrite.
+No benchmark is included or run at startup. GPU/NPU acceleration is not enabled.
+
+Edit selected text (default Hold shortcut):
+  Select text in the destination app. Hold Right Shift, then hold Right Alt.
+  Wait for Instruction, speak the edit, and release both keys.
+  Keep the app focused until the replacement arrives. Rewrite can be Off.
+  Kaho's recording button does not edit an external selection.
+
+This is a CPU-oriented build. GPU acceleration and a clean-PC/Windows-version
 compatibility matrix are not certified. Frozen import/native/Tk/process-spawn
 checks do not validate microphone hardware, hotkeys, real dictation or pasting.
 To repeat the no-microphone/no-clipboard smoke test:

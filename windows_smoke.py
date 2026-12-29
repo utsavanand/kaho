@@ -2,6 +2,8 @@
 
 import json
 import multiprocessing
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -72,6 +74,33 @@ def run_self_test(report_path):
         sounddevice.get_portaudio_version()
         Image.new("RGBA", (1, 1)).close()
         report["checks"].append("native_dependencies")
+        from windows_speech import (
+            native_architecture,
+            native_executable,
+            quiet_download_progress,
+            runtime_directory,
+        )
+
+        with quiet_download_progress()(total=1, position=1, disable=False) as progress:
+            progress.update(1)
+        report["checks"].append("windowless_download_progress")
+
+        if getattr(sys, "frozen", False) or runtime_directory().exists():
+            probe = subprocess.run([str(native_executable()), "--self-test"], capture_output=True,
+                                   timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            if json.loads(probe.stdout) != {"ok": True, "architecture": native_architecture(), "protocol": 1}:
+                raise RuntimeError("Native speech helper startup failed")
+            report["checks"].append("native_speech_helper")
+
+        from windows_rewrite import native_executable as rewrite_executable
+        from windows_rewrite import runtime_directory as rewrite_directory
+
+        if getattr(sys, "frozen", False) or rewrite_directory().exists():
+            probe = subprocess.run([str(rewrite_executable()), "--self-test"], capture_output=True,
+                                   timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            if json.loads(probe.stdout) != {"ok": True, "architecture": native_architecture(), "protocol": 1}:
+                raise RuntimeError("Native rewrite helper startup failed")
+            report["checks"].append("native_rewrite_helper")
 
         import tkinter as tk
 

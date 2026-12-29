@@ -59,6 +59,8 @@ CHOICES = {
     "rewrite": dict(zip(MODES, ("Off", "Clean up", "Structured", "Caveman"))),
     "backend": dict(zip(BACKENDS, ("On this PC", "OpenAI", "Anthropic", "Custom endpoint"))),
     "appearance": {"dark": "Dark", "light": "Light"},
+    "speech_engine": {"auto": "Automatic (match this PC)", "ctranslate2": "CTranslate2 (x64)",
+                      "whispercpp": "Native whisper.cpp"},
 }
 
 PHASE_LABELS = {
@@ -164,7 +166,10 @@ class UI:
         self.elapsed = 0
         self.rendered_text = None
         self.preview_active = False
-        self.status = tk.StringVar(value="Getting the speech model ready...")
+        self.startup_started = time.monotonic()
+        self.startup_timer = None
+        self.startup_active = False
+        self.status = tk.StringVar(value="Starting Kaho. Checking the speech engine and model cache...")
         self.detail = tk.StringVar(value=self.status.get())
         self.root.title("Kaho")
         self.root.geometry("560x720")
@@ -184,28 +189,53 @@ class UI:
 
         card = ttk.Frame(shell, style="Card.TFrame", padding=(24, 10))
         card.pack(fill="x")
+        self.recording_panel = ttk.Frame(card, style="Card.TFrame")
+        self.recording_panel.pack(fill="x")
         self.headline = tk.StringVar(value="Say it.")
         self.subheadline = tk.StringVar(value="It's typed.")
-        ttk.Label(card, textvariable=self.headline, style="Title.Card.TLabel").pack()
-        ttk.Label(card, textvariable=self.subheadline, style="Accent.Card.TLabel").pack()
-        ttk.Label(card, text="Record here. Copy your words anywhere.",
+        ttk.Label(self.recording_panel, textvariable=self.headline, style="Title.Card.TLabel").pack()
+        ttk.Label(self.recording_panel, textvariable=self.subheadline, style="Accent.Card.TLabel").pack()
+        ttk.Label(self.recording_panel, text="Record here. Copy your words anywhere.",
                   style="Muted.Card.TLabel").pack(pady=(4, 8))
-        controls = ttk.Frame(card, style="Card.TFrame")
+        controls = ttk.Frame(self.recording_panel, style="Card.TFrame")
         controls.pack()
         self.record_button = ttk.Button(controls, text="Getting ready...", style="Accent.TButton",
                                         command=app.toggle_recording, state="disabled")
         self.record_button.pack(side="left")
         self.cancel_button = ttk.Button(controls, text="Cancel", command=app.cancel, state="disabled")
         self.cancel_button.pack(side="left", padx=(8, 0))
-        self.pill = RecordingPill(card, colors.surface)
+        self.pill = RecordingPill(self.recording_panel, colors.surface)
         self.pill.pack(pady=(12, 8))
-        ttk.Label(card, textvariable=self.detail, style="Muted.Card.TLabel",
+        ttk.Label(self.recording_panel, textvariable=self.detail, style="Muted.Card.TLabel",
                   wraplength=380, justify="center", anchor="center").pack(fill="x")
+        self.startup_panel = ttk.Frame(card, style="Card.TFrame")
+        self.startup_title = tk.StringVar()
+        ttk.Label(self.startup_panel, textvariable=self.startup_title,
+                  style="Setup.Card.TLabel").pack(anchor="w")
+        self.startup_summary = tk.StringVar()
+        ttk.Label(self.startup_panel, textvariable=self.startup_summary, style="Muted.Card.TLabel",
+                  wraplength=360, justify="left").pack(anchor="w", pady=(4, 8))
+        self.startup_track = ttk.Frame(self.startup_panel, height=3, style="Card.TFrame")
+        self.startup_track.pack_propagate(False)
+        self.startup_bar = ttk.Progressbar(self.startup_track, mode="indeterminate",
+                                          style="Setup.Horizontal.TProgressbar")
+        self.startup_bar.pack(fill="both", expand=True)
+        self.startup_note = tk.StringVar()
+        self.startup_actions = ttk.Frame(self.startup_panel, style="Card.TFrame")
+        self.startup_activity = ttk.Label(self.startup_actions, textvariable=self.startup_note,
+                                          style="Muted.Card.TLabel")
+        self.startup_details_button = ttk.Button(
+            self.startup_actions, text="Details", command=self.startup_details, style="Setup.TButton")
+        self.startup_details_button.pack(side="left")
+        self.startup_restart_button = ttk.Button(
+            self.startup_actions, text="Restart Kaho", command=app.restart, style="Setup.TButton")
         self.hint = tk.StringVar()
-        ttk.Label(shell, textvariable=self.hint, style="Muted.TLabel", wraplength=420,
-                  justify="center", anchor="center").pack(fill="x", pady=10)
+        self.hint_label = ttk.Label(shell, textvariable=self.hint, style="Muted.TLabel", wraplength=420,
+                                    justify="center", anchor="center")
+        self.hint_label.pack(fill="x", pady=10)
 
         style_row = ttk.Frame(shell)
+        self.style_row = style_row
         style_row.pack(fill="x", pady=(0, 14))
         ttk.Label(style_row, text="Rewrite").pack(side="left")
         self.mode = tk.StringVar()
@@ -262,6 +292,9 @@ class UI:
         style.configure("Card.TFrame", background=colors.surface)
         style.configure("Card.TLabel", background=colors.surface)
         style.configure("Muted.Card.TLabel", foreground=colors.muted, background=colors.surface)
+        style.configure("Setup.Card.TLabel", font=("Segoe UI Semibold", 13), background=colors.surface)
+        style.configure("Setup.Horizontal.TProgressbar", thickness=3, background=colors.accent,
+                        troughcolor=colors.border, borderwidth=0)
         style.configure("Title.Card.TLabel", font=("Georgia", 26), background=colors.surface)
         style.configure("Accent.Card.TLabel", font=("Georgia", 26, "italic"),
                         foreground=colors.accent, background=colors.surface)
@@ -275,6 +308,7 @@ class UI:
         style.map("Accent.TButton", background=[("disabled", colors.border), ("active", colors.accent)],
                   foreground=[("disabled", colors.muted)])
         style.configure("Link.TButton", background=colors.bg, foreground=colors.muted, padding=(8, 5))
+        style.configure("Setup.TButton", padding=(8, 4), background=colors.tint)
         style.configure("TCombobox", padding=7, fieldbackground=colors.surface, arrowcolor=colors.muted,
                         background=colors.tint, bordercolor=colors.border)
         style.map("TCombobox", fieldbackground=[("readonly", colors.surface)],
@@ -308,6 +342,25 @@ class UI:
         state = self.app.state
         busy = state in ("recording", "working")
         closing = self.app.closed
+        if state in ("loading", "error"):
+            self.recording_panel.pack_forget()
+            self.hint_label.pack_forget()
+            self.startup_panel.pack(fill="x")
+            self.refresh_startup_summary()
+        else:
+            self.startup_panel.pack_forget()
+            self.recording_panel.pack(fill="x")
+            self.hint_label.pack(fill="x", pady=10, before=self.style_row)
+        if state == "loading" and not closing:
+            if not self.startup_active:
+                self.startup_active = True
+                self.startup_started = time.monotonic()
+                self.startup_track.pack(fill="x", before=self.startup_actions)
+                self.startup_activity.pack(side="right")
+                self.startup_bar.start(40)
+                self.tick_startup()
+        else:
+            self.stop_startup()
         self.record_button.configure(
             text="Stop recording" if state == "recording" else
                  "Working..." if state == "working" else
@@ -336,6 +389,59 @@ class UI:
             self.live_preview = ""
             self.elapsed = 0
         self.pill.render(self.display_phase(self.status.get()))
+
+    def refresh_startup_summary(self):
+        error = self.app.state == "error"
+        message = (getattr(self.app, "startup_error", "") if error else "") or self.status.get()
+        self.startup_title.set("Speech setup failed" if error else "Preparing speech")
+        if error:
+            if "download failed" in message.lower():
+                summary = "Couldn't download the model. Check your connection and free disk space."
+            elif "not cached" in message.lower():
+                summary = "Model isn't cached. Turn off offline mode in Settings, then restart."
+            else:
+                summary = "Speech isn't available yet. Open Details for the error and recovery steps."
+            self.startup_restart_button.pack(side="left", padx=(8, 0))
+        else:
+            stages = (
+                ("Downloading", "Downloading the speech model. First setup may take a few minutes."),
+                ("Loading", "Loading the speech model into memory..."),
+                ("Cached", "Cached model found. No download needed."),
+                ("Checking", "Checking the speech model cache..."),
+                ("Verifying", "Verifying native speech files..."),
+                ("Using", "Using your local speech model..."),
+                ("Detecting", "Choosing the speech engine for this PC..."),
+            )
+            summary = next((text for prefix, text in stages if message.startswith(prefix)),
+                           "Starting the speech engine...")
+            self.startup_restart_button.pack_forget()
+        self.startup_summary.set(summary)
+        self.startup_actions.pack(fill="x", pady=(8, 0))
+
+    def startup_details(self):
+        message = (getattr(self.app, "startup_error", "") if self.app.state == "error" else "")
+        messagebox.showinfo("Speech setup - Kaho", message or self.status.get(), parent=self.root)
+
+    def tick_startup(self):
+        self.startup_timer = None
+        if not self.startup_active or self.app.closed or self.app.state != "loading":
+            return
+        elapsed = int(time.monotonic() - self.startup_started)
+        note = f"{elapsed // 60}:{elapsed % 60:02d} elapsed"
+        if elapsed >= 60:
+            note += " - still preparing"
+        self.startup_note.set(note)
+        self.startup_timer = self.root.after(1000, self.tick_startup)
+
+    def stop_startup(self):
+        if self.startup_timer is not None:
+            self.root.after_cancel(self.startup_timer)
+            self.startup_timer = None
+        if self.startup_active:
+            self.startup_bar.stop()
+            self.startup_active = False
+        self.startup_track.pack_forget()
+        self.startup_activity.pack_forget()
 
     def transcript_changed(self, _event=None):
         if not self.transcript.edit_modified():
@@ -704,6 +810,7 @@ class UI:
             ttk.Label(pages["Privacy"], text=detail, style="Muted.TLabel", wraplength=460).pack(
                 anchor="w", padx=23, pady=(4, 20))
         field(pages["Advanced"], "model", "Speech model (restart to apply)")
+        field(pages["Advanced"], "speech_engine", "Speech engine (restart to apply)")
         field(pages["Advanced"], "vocabulary", "Extra vocabulary")
         field(pages["Advanced"], "appearance", "Appearance (restart to apply)")
         for label, command in (("Restart Kaho", self.app.restart), ("Diagnostics", self.diagnostics),
@@ -730,8 +837,9 @@ class UI:
                 self.app.hotkey.key, self.app.hotkey.trigger = updated.hotkey, updated.trigger
                 self.app.hotkey.reset()
                 self.refresh_hint()
-                needs_restart = (settings.model, settings.appearance) != (updated.model, updated.appearance)
-                self.status.set("Settings saved." + (" Restart Kaho to apply model/appearance changes."
+                needs_restart = (settings.model, settings.speech_engine, settings.appearance) != (
+                    updated.model, updated.speech_engine, updated.appearance)
+                self.status.set("Settings saved." + (" Restart Kaho to apply speech/appearance changes."
                                                     if needs_restart else ""))
                 window.destroy()
             except Exception as error:  # noqa: BLE001 - vault/storage failures must be shown without secrets
@@ -750,6 +858,8 @@ class UI:
         # A local, editable draft only. Never include API keys, transcripts or screen text.
         text = (f"Kaho {VERSION}\n{platform.platform()}\nPython {platform.python_version()}\n"
                 f"State: {self.app.state}\nModel: {self.app.settings.model}\n"
+                f"Speech engine: {self.app.settings.speech_engine}\n"
+                f"Startup error: {getattr(self.app, 'startup_error', '') or 'None'}\n"
                 f"Rewrite: {self.app.settings.rewrite} / {self.app.settings.backend}\n\n"
                 "Describe what happened below. Review before sharing.\n")
         window, _widget = self.editor("Diagnostics / bug report draft (not sent)", text)
@@ -760,7 +870,8 @@ class UI:
 
     def check_updates(self):
         if self.app.settings.offline or not self.app.settings.check_updates:
-            self.status.set("Update checks are disabled.")
+            if self.app.state == "ready":
+                self.status.set("Update checks are disabled.")
             return
 
         def check():
@@ -779,5 +890,6 @@ class UI:
         threading.Thread(target=check, daemon=True).start()
 
     def close(self):
+        self.stop_startup()
         if self.tray:
             self.tray.stop()

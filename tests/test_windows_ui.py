@@ -58,6 +58,69 @@ class WindowsUITests(unittest.TestCase):
             self.ui.record_button.invoke()
         self.app.toggle_recording.assert_called_once()
 
+    def test_startup_indicator_elapsed_and_ready_transition(self):
+        self.app.state = "loading"
+        self.ui.status.set("Downloading speech model")
+        self.root.update()
+        self.assertTrue(self.ui.startup_panel.winfo_ismapped())
+        self.assertLessEqual(self.ui.startup_bar.winfo_height(), 4)
+        self.assertTrue(self.ui.record_button.instate(["disabled"]))
+        self.assertEqual(self.ui.detail.get(), "Downloading speech model")
+        self.ui.startup_started -= 65
+        self.root.after_cancel(self.ui.startup_timer)
+        self.ui.tick_startup()
+        self.assertIn("1:05", self.ui.startup_note.get())
+        self.assertIn("still preparing", self.ui.startup_note.get())
+        self.app.state = "ready"
+        self.ui.status.set("Ready to dictate")
+        self.root.update()
+        self.assertFalse(self.ui.startup_panel.winfo_ismapped())
+        self.assertIsNone(self.ui.startup_timer)
+        self.assertTrue(self.ui.record_button.instate(["!disabled"]))
+        self.assertTrue(self.ui.recording_panel.winfo_ismapped())
+        self.assertTrue(self.ui.hint_label.winfo_ismapped())
+
+    def test_startup_error_stops_activity_without_enabling_recording(self):
+        self.app.state = "loading"
+        self.ui.status.set("Checking cache")
+        self.app.state = "error"
+        self.ui.status.set("Speech model is not cached")
+        self.assertFalse(self.ui.startup_active)
+        self.assertIsNone(self.ui.startup_timer)
+        self.assertTrue(self.ui.record_button.instate(["disabled"]))
+        self.assertIn("not cached", self.ui.detail.get())
+        self.root.update()
+        self.assertTrue(self.ui.startup_panel.winfo_ismapped())
+        self.assertFalse(self.ui.startup_track.winfo_ismapped())
+
+    def test_compact_setup_hides_recording_chrome_and_preserves_full_error_details(self):
+        self.root.geometry("500x680")
+        self.root.update()
+        normal_height = self.ui.recording_panel.winfo_height()
+        failure = ("Model could not load (Speech model download failed. Check internet access to Hugging Face "
+                   "and free disk space, then restart Kaho.). Check network/cache and restart.")
+        for state, text in (("loading", ("Downloading speech model from Hugging Face. First setup can take "
+                                        "several minutes; downloaded files are cached for future launches.")),
+                            ("error", failure)):
+            self.app.state = state
+            self.ui.status.set(text)
+            self.root.update()
+            self.assertFalse(self.ui.recording_panel.winfo_ismapped())
+            self.assertFalse(self.ui.hint_label.winfo_ismapped())
+            self.assertTrue(self.ui.startup_panel.winfo_ismapped())
+            self.assertLess(self.ui.startup_panel.winfo_height(), normal_height * 0.75)
+            self.assertGreater(self.ui.transcript.winfo_height(), 160)
+            self.assertEqual(self.ui.startup_restart_button.winfo_ismapped(), state == "error")
+            for widget in descendants(self.ui.startup_panel):
+                if widget.winfo_ismapped():
+                    self.assertLessEqual(widget.winfo_rootx() + widget.winfo_width(),
+                                         self.root.winfo_rootx() + self.root.winfo_width())
+            with mock.patch("windows_ui.messagebox.showinfo") as details:
+                self.ui.startup_details_button.invoke()
+            self.assertEqual(details.call_args.args[1], text)
+        self.ui.startup_restart_button.invoke()
+        self.app.restart.assert_called_once()
+
 
 
     def test_hint_separates_right_shift_recording_from_left_shift_instruction(self):
@@ -230,6 +293,18 @@ class WindowsUITests(unittest.TestCase):
         save.invoke()
         self.assertEqual(self.app.store.load().device, 71)
 
+    def test_speech_engine_override_is_saved_and_requests_restart(self):
+        window = self.ui.settings()
+        engine = next(widget for widget in descendants(window)
+                      if isinstance(widget, ttk.Combobox) and "Native whisper.cpp" in widget.cget("values"))
+        self.assertEqual(engine.get(), "Automatic (match this PC)")
+        engine.set("CTranslate2 (x64)")
+        save = next(widget for widget in descendants(window)
+                    if isinstance(widget, ttk.Button) and widget.cget("text") == "Save settings")
+        save.invoke()
+        self.assertEqual(self.app.store.load().speech_engine, "ctranslate2")
+        self.assertIn("Restart Kaho", self.ui.status.get())
+
     def test_writing_style_is_saved_without_changing_other_preferences(self):
         self.ui.mode.set("Structured")
         self.ui.change_mode()
@@ -257,7 +332,9 @@ class WindowsUITests(unittest.TestCase):
         self.root.update()
         self.assertGreaterEqual(self.ui.transcript.winfo_height(), 60)
         controls = [widget for widget in descendants(self.root) if isinstance(widget, ttk.Button)]
-        for widget in [*controls, self.ui.transcript, self.ui.mode_choice]:
+        setup_controls = (self.ui.startup_details_button, self.ui.startup_restart_button)
+        for widget in [*(widget for widget in controls if widget not in setup_controls),
+                       self.ui.transcript, self.ui.mode_choice]:
             with self.subTest(widget=widget):
                 self.assertTrue(widget.winfo_ismapped())
                 self.assertGreater(widget.winfo_height(), 15)

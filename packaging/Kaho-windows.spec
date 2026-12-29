@@ -7,6 +7,15 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 root = Path(SPECPATH).parent
 datas, binaries, hidden = [], [], []
+native_speech = root / "build-release" / "speech-validation" / "native-speech"
+if not (native_speech / "SHA256SUMS.json").is_file():
+    raise RuntimeError("Build the native speech helpers with --runtime-only before packaging.")
+# Keep the ARM64 helper as data: PyInstaller's x64 dependency scanner cannot analyze it.
+datas.append((str(native_speech), "native-speech"))
+native_rewrite = root / "build-release" / "rewrite-runtime" / "native-rewrite"
+if not (native_rewrite / "SHA256SUMS.json").is_file():
+    raise RuntimeError("Build tools/rewrite_runtime/build.py before packaging.")
+datas.append((str(native_rewrite), "native-rewrite"))
 for package in (
     "faster_whisper", "ctranslate2", "llama_cpp",
     "_sounddevice_data", "uiautomation", "comtypes", "pystray", "pynput",
@@ -32,7 +41,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hidden + [
-        "windows_capture", "windows_desktop", "windows_features", "windows_ui",
+        "windows_capture", "windows_desktop", "windows_features", "windows_ui", "windows_speech", "windows_rewrite",
         "cloud", "sounddevice", "tkinter", "tkinter.ttk", "tkinter.font", "tkinter.messagebox",
         "win32api", "win32con", "win32clipboard", "win32cred", "win32crypt",
         "win32gui", "win32process", "pythoncom", "pywintypes",

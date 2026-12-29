@@ -17,6 +17,16 @@ with required hashes and binary wheels only, and uses `Kaho-windows.spec`.
 It does not copy the repository, user profile, credentials or model cache.
 The tiny upstream VAD ONNX asset is required runtime data; downloaded speech
 and rewrite weights are not bundled. Existing macOS packaging is unchanged.
+The release script also builds hash-pinned x64/ARM64 whisper.cpp helpers under
+`build-release\speech-validation\native-speech`, and includes them with their
+licenses. The launcher remains x64; Automatic speech selection detects the
+native Windows host and uses ARM64 inference on Snapdragon PCs. No benchmark
+or synthetic recordings enter the application package.
+The release also bundles pinned native ARM64/x64 llama.cpp rewrite helpers and
+licenses under `_internal\native-rewrite`. Local rewrite selection is automatic:
+ARM64 uses the native worker; Intel/AMD keeps the optimized x64 Python wheel.
+Rewrite weights are shared with the previous build. Standalone rewrite
+benchmarks under `tools\rewrite_runtime` are not bundled.
 
 Outputs are in `build-release\windows`: the clearly named `*-unsigned.zip`
 (or `*-signed-launcher.zip`), archive SHA256 sidecar, unpacked package with a

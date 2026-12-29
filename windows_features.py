@@ -14,8 +14,10 @@ import urllib.request
 from pathlib import Path
 
 import cloud
+from windows_rewrite import CpuRewrite, NativeRewrite, RewriteCancelled
+from windows_speech import SPEECH_ENGINES, native_architecture, quiet_download_progress
 
-VERSION = "2.4.11-windows"
+VERSION = "2.4.18-windows"
 REWRITE_REPO = "unsloth/Qwen3-4B-Instruct-2507-GGUF"
 REWRITE_REVISION = "a06e946bb6b655725eafa393f4a9745d460374c9"
 REWRITE_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
@@ -75,6 +77,7 @@ INSTRUCTION_PROMPT = (
 @dataclasses.dataclass
 class Settings:
     model: str = "base"
+    speech_engine: str = "auto"
     language: str = "auto"
     hotkey: str = "alt_r"
     trigger: str = "hold"
@@ -92,7 +95,8 @@ class Settings:
 
     def validate(self):
         for key, choices in (("hotkey", HOTKEYS), ("trigger", ("hold", "toggle", "both")),
-                             ("rewrite", MODES), ("backend", BACKENDS), ("appearance", ("dark", "light"))):
+                             ("rewrite", MODES), ("backend", BACKENDS), ("speech_engine", SPEECH_ENGINES),
+                             ("appearance", ("dark", "light"))):
             if getattr(self, key) not in choices:
                 raise ValueError(f"Invalid {key}.")
         for item in dataclasses.fields(self):
@@ -306,16 +310,23 @@ class Rewriter:
         self.status(message)
 
     def load(self, offline=False):
+        if isinstance(self.model, NativeRewrite) and not self.model.alive:
+            self.close()
         if self.model is None:
             from huggingface_hub import hf_hub_download
-            from llama_cpp import Llama
 
             self.status("Loading local rewrite model (first download: 2.5 GB)...")
             path = hf_hub_download(REWRITE_REPO, REWRITE_FILE, revision=REWRITE_REVISION,
-                                   local_files_only=offline)
-            self.model = Llama(model_path=path, n_ctx=8192, n_threads=min(8, os.cpu_count() or 1),
-                               chat_format="chatml", logits_all=True, verbose=False)
+                                   local_files_only=offline, tqdm_class=quiet_download_progress())
+            native = native_architecture() == "arm64"
+            self.status("Loading native ARM64 rewrite engine..." if native else "Loading x64 rewrite engine...")
+            self.model = NativeRewrite(path) if native else CpuRewrite(path)
         return self.model
+
+    def close(self):
+        if self.model is not None:
+            self.model.close()
+            self.model = None
 
     def cloud(self, settings, prompt):
         url, model = BACKEND_DEFAULTS[settings.backend]
@@ -357,7 +368,12 @@ class Rewriter:
         try:
             if not output:
                 model = self.load(settings.offline)
-                self.status("Rewriting locally...")
+                if isinstance(model, NativeRewrite):
+                    model.cancelled = cancelled
+                if cancelled is not None and cancelled.is_set():
+                    return text
+                self.status("Rewriting locally (native ARM64)..." if isinstance(model, NativeRewrite)
+                            else "Rewriting locally...")
                 if settings.rewrite == "clean" and not instruction:
                     check = model.create_chat_completion(
                         messages=[{"role": "user", "content":
@@ -400,6 +416,8 @@ class Rewriter:
                     self.warn("Rewrite incomplete; keeping the original text.")
                     return text
                 output = "".join(pieces).strip()
+        except RewriteCancelled:
+            return text
         except Exception:  # noqa: BLE001 - a rewrite failure must not lose the original words
             self.warn("Rewrite unavailable; keeping the original text.")
             return text

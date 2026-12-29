@@ -3,7 +3,6 @@
 import argparse
 import dataclasses
 import multiprocessing
-import os
 import queue
 import subprocess
 import sys
@@ -24,6 +23,7 @@ from windows_features import (
     screen_terms,
     split_audio,
 )
+from windows_speech import SPEECH_ENGINES, load_model
 
 KEY_ALIASES = {"alt_gr": "alt_r", "alt": "alt_l", "shift": "shift_l", "ctrl": "ctrl_l"}
 
@@ -46,6 +46,7 @@ class Job:
     context: object = None
     started: float = field(default_factory=time.monotonic)
     peak: float = 0.0
+    result_completed: bool = False
 
     def mark_instruction(self, enabled, frame):
         if enabled and self.instruction_start is None:
@@ -263,22 +264,22 @@ class Worker:
 
     def run(self):
         try:
-            from faster_whisper import WhisperModel
-
-            model = WhisperModel(
-                self.options.model, device="cpu", compute_type="int8",
-                cpu_threads=max(1, min(8, os.cpu_count() or 1)),
-                local_files_only=self.options.offline,
-            )
+            model, self.speech_engine = load_model(
+                self.options, lambda message: self.events.put(("startup", None, message)))
         except Exception as error:  # noqa: BLE001 - dependency/download failures reach the UI
-            self.events.put(("load_error", None, type(error).__name__))
+            self.events.put(("load_error", None, str(error) if isinstance(error, RuntimeError)
+                             else type(error).__name__))
             return
-        self.events.put(("ready", None, ""))
+        self.events.put(("ready", None, f"Ready to dictate. {self.speech_engine}; audio stays on this PC."))
         while True:
             command, job = self.commands.get()
             try:
                 if command == "quit":
                     self.cleanup()
+                    self.rewriter.close()
+                    close = getattr(model, "close", None)
+                    if close:
+                        close()
                     return
                 if command == "start":
                     self.active_job = job
@@ -320,6 +321,9 @@ class Worker:
                 try:
                     self.cleanup()
                 except RuntimeError:
+                    close = getattr(model, "close", None)
+                    if close:
+                        close()
                     self.events.put(("error", job, "Microphone cleanup failed. Restart Kaho."))
                     return
                 self.active_job = None
@@ -339,6 +343,7 @@ class App:
         self.events, self.keys = queue.Queue(), queue.Queue()
         self.state, self.job, self.last_text = "loading", None, ""
         self.closed, self.restart_requested, self.preview_pending = False, False, False
+        self.startup_error = ""
         self.clipboard = Clipboard(root, lambda text: self.status.set(text))
         self.ui = UI(self)
         self.status = self.ui.status
@@ -425,13 +430,13 @@ class App:
             self.stop()
 
     def selection_ready(self, job, selection):
-        if job is not self.job:
+        if job is not self.job or job.result_completed:
             return
         job.selection = selection
         self.worker.commands.put(("edit", job))
 
     def on_result(self, job, text, error=False, paste_deadline=None):
-        if self.closed or job is not self.job:
+        if self.closed or job is not self.job or job.result_completed:
             return
         blocked = ""
         if text and job.target and not error and not job.cancelled.is_set():
@@ -447,6 +452,9 @@ class App:
                     self.root.after(50, lambda: self.on_result(job, text, error, paste_deadline))
                     return
                 blocked = "Modifier key still held."
+        # Claim completion before clipboard/key injection: it can partially succeed
+        # even when it raises, so a replay must never retry this recording's paste.
+        job.result_completed = True
         self.state = "ready"
         self.hotkey.reset()
         if job.cancelled.is_set():
@@ -515,7 +523,7 @@ class App:
                 self.copy_last()
             else:
                 getattr(self.ui, target)()
-        elif action == "update":
+        elif action == "update" and self.state == "ready":
             self.status.set(f"Upstream release: {target}. Source update only; Mac downloads are not Windows apps.")
 
     def poll(self):
@@ -527,12 +535,16 @@ class App:
                 return
         while not self.events.empty():
             kind, job, value = self.events.get_nowait()
-            if kind == "ready":
+            if kind == "startup":
+                if self.state == "loading":
+                    self.status.set(value)
+            elif kind == "ready":
                 self.state = "ready"
-                self.status.set(self.store.warning or "Ready. Audio stays on this PC.")
+                self.status.set(self.store.warning or value or "Ready. Audio stays on this PC.")
             elif kind == "load_error":
                 self.state = "error"
-                self.status.set(f"Model could not load ({value}). Check network/cache and restart.")
+                self.startup_error = f"Model could not load ({value}). Check network/cache and restart."
+                self.status.set(self.startup_error)
             elif job is self.job:
                 if kind == "recording" and self.state == "recording":
                     self.status.set("Recording...")
@@ -630,6 +642,8 @@ class App:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS)
     parser.add_argument("--model", help="Whisper model name or local folder")
+    parser.add_argument("--speech-engine", choices=SPEECH_ENGINES,
+                        help="auto: native whisper.cpp on ARM64; CTranslate2 on Intel/AMD")
     parser.add_argument("--language", help="Language code (en, hi, etc.) or auto")
     parser.add_argument("--hotkey", choices=HOTKEYS)
     parser.add_argument("--trigger", choices=("hold", "toggle", "both"))

@@ -17,7 +17,7 @@ The standalone x64 candidate bundles Python, Tk and the native dependencies. The
 destination PC does not need Python, Git, or this checkout. It is an **unsigned
 experimental build**, not a signed Windows installer or a certified release.
 
-1. Copy `Kaho-2.4.11-windows-x64-unsigned.zip` and its adjacent `.zip.sha256` file
+1. Copy `Kaho-2.4.18-windows-x64-unsigned.zip` and its adjacent `.zip.sha256` file
    from `build-release\windows` to the other Windows PC.
 2. Compare `Get-FileHash <zip-path> -Algorithm SHA256` with the provided checksum.
    Extract the entire ZIP into a permanent folder; keep `Kaho.exe` and `_internal`
@@ -69,9 +69,89 @@ PC remain separate acceptance gates. Signing is opt-in and fails closed if the
 requested signing prerequisites are unavailable; an unsigned build stays labelled
 unsigned. No signing credentials, model cache, settings, history or logs are bundled.
 
+### Automatic speech engine selection
+
+Startup displays the current stage: engine selection/verification, cache lookup,
+download of missing speech weights, and loading the model into memory. An animated
+activity bar and elapsed time remain visible until **Ready to dictate**; recording
+is disabled until loading succeeds. The bar is not a percentage or a network
+health check. First setup can take several minutes depending on the model and
+connection. Later launches reuse cached weights but still load them into memory.
+Missing offline weights and failed downloads show recovery instructions instead
+of declaring the app ready. Rewriting's separate model is still downloaded lazily
+on first use, not during speech startup.
+Background release checks never replace loading or failure messages. The original
+startup error also remains available in the local Diagnostics draft.
+Setup uses a compact card instead of the recording controls and large headings.
+**Details** shows the full current stage or failure; **Restart Kaho** is available
+after a failure. The normal recording view returns when speech is ready.
+
+2.4.16 fixes fresh native-speech/rewrite downloads in the windowed app: the model
+downloader no longer attempts to write terminal progress bars when no console
+exists. Download failures include a safe error category in **Details**, with
+specific guidance for certificate, access, disk-space, and missing-model errors.
+TLS verification remains enabled.
+
+Starting with 2.4.12-windows, **Automatic (match this PC)** uses native
+whisper.cpp speech inference on Windows ARM64 (including Snapdragon PCs), and
+keeps faster-whisper/CTranslate2 CPU int8 on Intel/AMD x64. Windows host detection
+works even when Kaho's x64 Python/UI runs under ARM emulation. The UI and capture
+dependencies remain x64; this is not an entirely ARM64 application.
+
+Both native helpers and their licenses are bundled with the portable app; no
+compiler is required on the destination PC. The source installer builds them on
+ARM64 using pinned, locally cached cross-compilation tools. This first setup
+downloads a substantial toolchain; it does not install machine-wide tools.
+Speech weights download on first use from a pinned repository revision.
+The native engine keeps its model loaded, uses CPU beam size five and up to eight
+threads, and retains the existing Silero silence filter. It uses GGML F16 weights,
+not CTranslate2 int8. Audio goes through anonymous pipes, never temporary files
+or a network service. Recording, spoken edits, cancellation and paste rules are
+unchanged.
+
+Existing profiles without an engine setting also use Automatic. Explicit choices
+are preserved. Override under **Settings > Advanced > Speech engine**, then
+restart, or use `--speech-engine ctranslate2` / `--speech-engine whispercpp`.
+Standard tiny/base/small/medium (including `.en`) and large-v1/v2/v3 names are
+supported natively. Automatic keeps custom model names/folders on CTranslate2;
+explicit native selection rejects unsupported models rather than substituting
+weights. Missing/damaged native files or failed downloads produce an actionable
+error, not a silent slower fallback. Offline mode requires the selected engine's
+weights already cached; the engines do not share weight formats.
+To try the native override from an Intel/AMD source checkout, first run
+`.\.venv\Scripts\python.exe tools\speech_benchmark\build.py --runtime-only --fetch`.
+
+Native ARM64 synthetic benchmarks showed good short/medium latency, but long
+recordings had variable latency. This switch does not claim those stalls are
+fixed or that every Windows device has been validated.
+
+### Automatic rewrite engine selection
+
+Starting with 2.4.18, local rewriting and spoken edits also select native ARM64
+llama.cpp on ARM64 PCs. Intel/AMD PCs keep the optimized x64 llama-cpp-python
+engine. Both reuse the same cached Qwen3-4B-Instruct-2507 Q4_K_M weights and
+existing prompts; no new model download or setting change is required for an
+already-cached model. The model remains loaded between requests. This remains
+CPU inference, not GPU/NPU acceleration.
+
+Both paths now compute only the last input token's logits rather than every
+input token's logits. The preliminary confident-clean check is retained because
+it can avoid regenerating an already-clean message; spoken instructions still
+use one generation request. Output limits, cancellation, cloud preferences and
+the clean-mode negation guard are unchanged. Native cancellation stops the
+helper, and the next rewrite reloads it. Missing or damaged helpers preserve the
+original text rather than silently falling back to emulated rewriting.
+
+The portable package includes both helper architectures and their licenses under
+`_internal\native-rewrite`. Text travels through anonymous pipes, not files or a
+network service. Performance/correctness tooling stays separate from the app:
+see [`tools/rewrite_runtime`](../tools/rewrite_runtime/README.md). Actual ARM64
+latency must be measured on the destination PC; no universal speedup is promised.
+
 ## Install and run from source
 
-Requires Windows 10/11 x64, 64-bit Python 3.11-3.13 with Tkinter (included in the
+Requires Windows 10/11 x64 or Windows 11 ARM64 with x64 emulation, x64 Python
+3.11-3.13 with Tkinter (included in the
 python.org installer), and a microphone supporting 16 kHz mono capture.
 Python 3.12 was used for verification. No GPU, administrator access, account, or
 API key is required. Internet is needed for dependency and initial model downloads.
@@ -116,6 +196,9 @@ python -m venv .venv
 $lock = .\.venv\Scripts\python.exe -c "import sys; print(f'requirements-windows-py{sys.version_info.major}{sys.version_info.minor}.lock')"
 .\.venv\Scripts\python.exe -m pip install --require-hashes --no-deps --only-binary=:all: -r $lock
 .\.venv\Scripts\python.exe -m pip check
+# On ARM64, prepare the native helper before launching (the installer does this):
+# .\.venv\Scripts\python.exe tools\speech_benchmark\build.py --runtime-only --fetch
+# .\.venv\Scripts\python.exe tools\rewrite_runtime\build.py --fetch
 .\.venv\Scripts\python.exe kaho_windows.py
 ```
 
@@ -132,6 +215,11 @@ automatically replace your clipboard or paste into another window.
 Using the recording shortcut while a Kaho window is focused follows the same
 display-and-copy behavior: Kaho does not paste into its own transcript editor
 or settings fields.
+
+Each recording's result is finalized at most once, including delayed paste
+callbacks. Duplicate completion events cannot paste or append history again,
+and a failed/possibly partial paste is not automatically retried. You can still
+use Copy manually. Intentional identical text in separate recordings is retained.
 
 For direct dictation, switch to the destination app, hold **Right Alt**, wait for
 **Recording**, speak, and release. **Escape** discards the current recording
@@ -267,9 +355,20 @@ These are global, unsuppressed shortcuts. Left Alt can also activate application
 menus or participate in shortcuts such as Alt+Tab; those presses can trigger
 recording too. Right Alt can act as AltGr on some layouts; RDP must forward it.
 
-To edit existing text, select it first and hold Right Alt plus Right Shift for the entire
-instruction. When selection/context is unavailable, the app may require manual
-copy/paste. Password fields detected through accessibility are rejected.
+To edit existing text with the default **Right Alt / Hold** binding:
+
+1. Select the text in the destination app.
+2. Hold **Right Shift first**, then hold **Right Alt**. Wait for **Instruction**.
+3. Say only the edit, for example "Change Thursday to Friday; keep everything else."
+4. Release Right Alt, then Right Shift. Keep the destination app focused until
+   the result replaces the selection.
+
+This works even with **Rewrite: Off**. For tap-to-toggle recording, keep Right
+Shift held throughout the instruction-only recording and tap Right Alt to start
+and stop. Do not click Kaho's recording button for an external selection: button
+recording intentionally does not read or paste into another app.
+When selection/context is unavailable, the app may require manual copy/paste.
+Password fields detected through accessibility are rejected.
 
 If Windows advertises a clipboard format that cannot be read (including some
 RDP/protection metadata), Kaho leaves the clipboard unchanged and inserts the

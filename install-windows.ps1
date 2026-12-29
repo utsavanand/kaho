@@ -32,6 +32,17 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     & $VenvPython -m pip check
     if ($LASTEXITCODE -ne 0) { throw 'Installed dependencies are inconsistent.' }
+    $SpeechArchitecture = & $VenvPython -c "from windows_speech import native_architecture; print(native_architecture())"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not detect the native system architecture.' }
+    if ($SpeechArchitecture -eq 'arm64') {
+        Write-Host 'ARM64 PC detected. Preparing native speech helpers using pinned build tools.'
+        & $VenvPython (Join-Path $PSScriptRoot 'tools\speech_benchmark\build.py') --runtime-only --fetch
+        if ($LASTEXITCODE -ne 0) { throw 'Native speech setup failed. No settings were changed.' }
+        Write-Host 'Preparing the native ARM64 rewrite engine (same cached Qwen model).'
+        & $VenvPython (Join-Path $PSScriptRoot 'tools\rewrite_runtime\build.py') --fetch
+        if ($LASTEXITCODE -ne 0) { throw 'Native rewrite setup failed. No settings were changed.' }
+    }
+    Write-Host "Speech engine: Automatic ($SpeechArchitecture). Existing explicit preferences are preserved."
     if (-not $SkipShortcuts) {
         & (Join-Path $PSScriptRoot 'create-windows-shortcuts.ps1')
         Write-Host 'Installed. Open Kaho from Start or your desktop. The speech model downloads on first launch.'
