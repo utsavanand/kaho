@@ -9,12 +9,14 @@ import platform
 import threading
 import time
 import tkinter as tk
-import urllib.request
+import urllib.parse
 import webbrowser
 from collections import deque
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
+import cloud
+import windows_services
 from windows_capture import microphone_choices
 from windows_desktop import is_remote_session
 from windows_features import (
@@ -23,8 +25,9 @@ from windows_features import (
     HOTKEYS,
     LANGUAGES,
     MODES,
+    STT_BACKENDS,
     VERSION,
-    Credentials,
+    CloudClient,
 )
 
 
@@ -57,7 +60,8 @@ CHOICES = {
     "language": dict(zip(LANGUAGES, ("Auto-detect", "English", "Hindi", "Spanish", "French",
                                     "German", "Portuguese", "Italian", "Japanese", "Chinese"))),
     "rewrite": dict(zip(MODES, ("Off", "Clean up", "Structured", "Caveman"))),
-    "backend": dict(zip(BACKENDS, ("On this PC", "OpenAI", "Anthropic", "Custom endpoint"))),
+    "backend": {key: "On this PC" if key == "local" else cloud.PROVIDERS[key]["label"] for key in BACKENDS},
+    "stt_backend": {key: "On this PC" if key == "local" else cloud.PROVIDERS[key]["label"] for key in STT_BACKENDS},
     "appearance": {"dark": "Dark", "light": "Light"},
     "speech_engine": {"auto": "Automatic (match this PC)", "ctranslate2": "CTranslate2 (x64)",
                       "whispercpp": "Native whisper.cpp"},
@@ -271,7 +275,8 @@ class UI:
         for label, command in (("History", self.history), ("Dictionary", self.dictionary)):
             ttk.Button(footer, text=label, style="Link.TButton", command=command).pack(side="left")
         ttk.Button(footer, text="Quit", style="Link.TButton", command=app.close).pack(side="right")
-        ttk.Label(footer, text="Audio stays local", style="Muted.TLabel").pack(side="right", padx=8)
+        self.privacy_note = tk.StringVar()
+        ttk.Label(footer, textvariable=self.privacy_note, style="Muted.TLabel").pack(side="right", padx=8)
         self.root.bind("<Control-comma>", lambda _event: self.settings())
         self.root.protocol("WM_DELETE_WINDOW", self.hide_or_quit)
         self.status.trace_add("write", lambda *_args: self.refresh_state())
@@ -336,6 +341,11 @@ class UI:
                      else f"Hold {shortcut} to record, or tap to start/stop." if settings.trigger == "both"
                      else f"Tap {shortcut} to start/stop.")
         self.hint.set(f"{recording}\nHold {instruction_label(settings.hotkey)}: instruction. Release: dictation.")
+        if settings.hotkey != "none":
+            selection_key = "Right Ctrl" if settings.hotkey == "shift_r" else "Right Shift"
+            self.hint.set(self.hint.get() + f"\nSelect text, then hold {selection_key} alone to edit.")
+        self.privacy_note.set("Cloud audio enabled" if settings.stt_backend != "local" and not settings.offline
+                              else "Audio stays local")
         self.mode.set(CHOICES["rewrite"][settings.rewrite])
 
     def refresh_state(self):
@@ -508,6 +518,8 @@ class UI:
                         for row in reversed(self.app.store.history()[-8:])]
                 )),
                 pystray.MenuItem("Diagnostics / report a bug", action("diagnostics")),
+                pystray.MenuItem("Report a Bug...", action("report_bug")),
+                pystray.MenuItem("Check for Windows updates", action("check_updates")),
                 pystray.MenuItem("Restart Kaho", action("restart")),
                 pystray.MenuItem("Quit", action("quit")),
             )
@@ -704,11 +716,11 @@ class UI:
         notebook = ttk.Notebook(window)
         notebook.pack(fill="both", expand=True, padx=24)
         pages = {}
-        for title in ("Recording", "Writing", "Privacy", "Advanced"):
+        for title in ("Recording", "Writing", "Transcription", "Privacy", "Advanced"):
             pages[title] = ttk.Frame(notebook, padding=(16, 16))
             notebook.add(pages[title], text=title)
         settings = self.app.settings
-        fields = {}
+        fields, widgets = {}, {}
         try:
             devices = microphone_choices()
             device_note = "Only inputs supporting 16 kHz mono are listed."
@@ -731,9 +743,12 @@ class UI:
             if name in choices:
                 widget = ttk.Combobox(frame, textvariable=variable, values=list(choices[name].values()),
                                       state="readonly")
+            elif name in ("api_model", "stt_model"):
+                widget = ttk.Combobox(frame, textvariable=variable, values=("auto",))
             else:
                 widget = ttk.Entry(frame, textvariable=variable)
             widget.pack(fill="x")
+            widgets[name] = widget
 
         def choice(name):
             return next(key for key, label in choices[name].items() if label == fields[name].get())
@@ -751,7 +766,9 @@ class UI:
         def refresh_instruction_help(*_args):
             prompt_key = instruction_label(choice("hotkey"))
             instruction_help.set(f"{device_note}\n\nHold {prompt_key} to speak an instruction; "
-                                 f"release it to continue dictating.\n\n{recording_help}")
+                                 f"release it to continue dictating.\n\nSelect text, then hold "
+                                 f"{'Right Ctrl' if choice('hotkey') == 'shift_r' else 'Right Shift'} "
+                                 f"alone to edit it.\n\n{recording_help}")
 
         fields["hotkey"].trace_add("write", refresh_instruction_help)
         refresh_instruction_help()
@@ -764,15 +781,16 @@ class UI:
         field(pages["Writing"], "backend", "Rewrite model")
         remote = ttk.Frame(pages["Writing"])
         field(remote, "api_url", "API URL (blank uses provider default)")
-        field(remote, "api_model", "API model")
+        field(remote, "api_model", "API model (auto discovers a suitable model)")
         key = tk.StringVar()
         ttk.Label(remote, text="New API key (blank keeps your saved key)").pack(anchor="w", pady=(0, 5))
         ttk.Entry(remote, textvariable=key, show="*").pack(fill="x", pady=(0, 8))
         forget = tk.BooleanVar()
         ttk.Checkbutton(remote, text="Delete the selected provider's saved key", variable=forget).pack(anchor="w")
-        ttk.Label(remote, text="Keys stay in Windows Credential Manager. This provider receives "
-                  "text and instructions, never audio or raw screen context.",
+        ttk.Label(remote, text="Keys: Windows Credential Manager. Sends text and instructions, not audio.",
                   style="Muted.TLabel", wraplength=480).pack(anchor="w", pady=(10, 0))
+        ttk.Button(remote, text="Verify key and find models",
+                   command=lambda: discover("rewrite")).pack(anchor="w", pady=(8, 0))
         local_note = ttk.Label(pages["Writing"], text="Rewriting runs on this PC. The first use downloads "
                               "a ~2.5 GB model.\n\nSpoken instructions apply to the whole message, "
                               "even with Rewrite Off.",
@@ -790,10 +808,59 @@ class UI:
             url, model = BACKEND_DEFAULTS.get(choice("backend"), ("", ""))
             fields["api_url"].set(url)
             fields["api_model"].set(model)
+            key.set("")
+            forget.set(False)
             show_provider()
 
         fields["backend"].trace_add("write", backend_changed)
         show_provider()
+        field(pages["Transcription"], "stt_backend", "Transcribe with")
+        field(pages["Transcription"], "stt_url", "Custom / gateway base URL (optional)")
+        field(pages["Transcription"], "stt_model", "Speech model (auto discovers a suitable model)")
+        stt_key, stt_forget = tk.StringVar(), tk.BooleanVar()
+        ttk.Label(pages["Transcription"], text="New API key (blank keeps saved key)").pack(anchor="w")
+        ttk.Entry(pages["Transcription"], textvariable=stt_key, show="*").pack(fill="x", pady=(5, 8))
+        ttk.Checkbutton(pages["Transcription"], text="Delete the selected provider's saved key",
+                        variable=stt_forget).pack(anchor="w")
+        ttk.Button(pages["Transcription"], text="Verify key and find speech models",
+                   command=lambda: discover("stt")).pack(anchor="w", pady=(10, 8))
+        ttk.Label(pages["Transcription"], text="On this PC is the default. Selecting a cloud provider "
+                  "sends audio plus dictionary/screen spelling hints to it. Failures fall back locally. "
+                  "Live previews stay local. Keys use Windows Credential Manager.",
+                  style="Muted.TLabel", wraplength=460).pack(anchor="w")
+
+        def stt_changed(*_args):
+            fields["stt_url"].set("")
+            fields["stt_model"].set("auto")
+            stt_key.set("")
+            stt_forget.set(False)
+
+        fields["stt_backend"].trace_add("write", stt_changed)
+
+        def read_settings():
+            return dataclasses.replace(settings, **{
+                name: choice(name) if name in choices else variable.get()
+                for name, variable in fields.items()}).validate()
+
+        def discover(kind):
+            try:
+                profile = read_settings()
+                client = CloudClient(profile, kind)
+                if client.profile.backend == "local" or profile.offline:
+                    raise ValueError("Select a cloud provider and turn off offline mode before verification.")
+                candidate_key = (stt_key if kind == "stt" else key).get() or None
+                def complete(ids):
+                    if CloudClient(read_settings(), kind).profile != client.profile:
+                        messagebox.showinfo("Provider changed", "Verify the new provider again.", parent=window)
+                        return
+                    ranked = cloud.rank_stt_models if kind == "stt" else cloud.rank_rewrite_models
+                    widget = widgets["stt_model" if kind == "stt" else "api_model"]
+                    widget.configure(values=("auto", *ranked(client.profile.backend, ids)))
+                    messagebox.showinfo("Cloud provider", "Verified. Choose a model or keep auto.",
+                                        parent=window)
+                self.background(window, lambda: client.discover(candidate_key), complete)
+            except ValueError as error:
+                messagebox.showerror("Cloud provider", str(error), parent=window)
         for name, label, detail in (
             ("screen_words", "Use Words on Screen",
              "Helps with names and terminology. Used only when dictating into another app."),
@@ -802,7 +869,7 @@ class UI:
             ("check_updates", "Check for updates",
              "Occasionally contacts GitHub. Nothing is installed automatically."),
             ("offline", "Stay completely offline",
-             "Uses cached models only. Disables remote rewriting and update checks."),
+             "Uses cached models only. Disables cloud speech, rewriting, reports and update checks."),
         ):
             variable = tk.BooleanVar(value=getattr(settings, name))
             fields[name] = variable
@@ -819,29 +886,56 @@ class UI:
 
         def save():
             try:
-                values = {name: choice(name) if name in choices else variable.get()
-                          for name, variable in fields.items()}
-                updated = dataclasses.replace(settings, **values).validate()
+                updated = read_settings()
                 if (updated.backend != "local" and not updated.offline and (
                         settings.offline or (updated.backend, updated.api_url) != (settings.backend, settings.api_url))
                         and not messagebox.askyesno(
                         "Allow remote rewriting?",
                         "This sends transcript/selected text and spoken instructions to the configured "
-                        "provider. Audio stays local. Continue?", parent=window,
+                        "provider. Cloud speech has its own separate consent. Continue?", parent=window,
                 )):
                     return
-                if key.get() or forget.get():
-                    Credentials().set(updated, "" if forget.get() else key.get())
-                self.app.store.save(updated)
-                self.app.settings = updated
-                self.app.hotkey.key, self.app.hotkey.trigger = updated.hotkey, updated.trigger
-                self.app.hotkey.reset()
-                self.refresh_hint()
-                needs_restart = (settings.model, settings.speech_engine, settings.appearance) != (
-                    updated.model, updated.speech_engine, updated.appearance)
-                self.status.set("Settings saved." + (" Restart Kaho to apply speech/appearance changes."
-                                                    if needs_restart else ""))
-                window.destroy()
+                if (updated.stt_backend != "local" and not updated.offline and (
+                        settings.offline or (updated.stt_backend, updated.stt_url) !=
+                        (settings.stt_backend, settings.stt_url)) and not messagebox.askyesno(
+                            "Allow cloud transcription?", "Send recorded audio and dictionary/screen spelling "
+                            "hints to the selected provider? Local speech remains the fallback.", parent=window)):
+                    return
+                changes = [(CloudClient(updated, kind), secret.get(), remove.get())
+                           for kind, secret, remove in (("rewrite", key, forget), ("stt", stt_key, stt_forget))]
+                checks = [(client, secret) for client, secret, remove in changes
+                          if client.profile.backend != "local" and not remove and (
+                              secret or (not updated.offline and (
+                                  settings.offline or (client.profile.backend, client.profile.api_url) !=
+                                  (CloudClient(settings, client.kind).profile.backend,
+                                   CloudClient(settings, client.kind).profile.api_url))))]
+                if updated.offline and any(secret for _client, secret in checks):
+                    raise ValueError("Turn off offline mode to verify a new key before saving it.")
+
+                def finish(_result=None):
+                    if read_settings() != updated or [(key.get(), forget.get()), (stt_key.get(), stt_forget.get())] != [
+                            (secret, remove) for _client, secret, remove in changes]:
+                        messagebox.showinfo("Settings changed", "Save again to verify your new choices.", parent=window)
+                        return
+                    for client, secret, remove in changes:
+                        if client.profile.backend != "local" and (secret or remove):
+                            client.credentials.set(client.profile, "" if remove else secret)
+                    self.app.store.save(updated)
+                    self.app.settings = updated
+                    self.app.hotkey.key, self.app.hotkey.trigger = updated.hotkey, updated.trigger
+                    self.app.hotkey.reset()
+                    self.refresh_hint()
+                    needs_restart = (settings.model, settings.speech_engine, settings.appearance) != (
+                        updated.model, updated.speech_engine, updated.appearance)
+                    self.status.set("Settings saved." + (" Restart Kaho to apply speech/appearance changes."
+                                                        if needs_restart else ""))
+                    window.destroy()
+
+                if checks:
+                    self.background(window, lambda: [client.discover(secret or None) for client, secret in checks],
+                                    finish)
+                else:
+                    finish()
             except Exception as error:  # noqa: BLE001 - vault/storage failures must be shown without secrets
                 messagebox.showerror("Could not save settings", type(error).__name__, parent=window)
 
@@ -867,27 +961,127 @@ class UI:
             self.app.store.directory / "kaho.log")).pack(side="left", padx=10)
         ttk.Button(window, text="Open upstream issues (nothing submitted)",
                    command=lambda: webbrowser.open("https://github.com/utsavanand/kaho/issues")).pack(side="right")
+        ttk.Button(window, text="Report a bug...", command=self.report_bug).pack(side="right")
 
-    def check_updates(self):
-        if self.app.settings.offline or not self.app.settings.check_updates:
+    def background(self, window, work, complete):
+        def finish(result, error):
+            if self.app.closed or not window.winfo_exists():
+                return
+            try:
+                if error:
+                    messagebox.showerror("Kaho", error, parent=window)
+                else:
+                    complete(result)
+            except Exception as failure:  # noqa: BLE001 - never surface provider payloads/credentials
+                messagebox.showerror("Kaho", type(failure).__name__, parent=window)
+
+        def run():
+            try:
+                result, error = work(), None
+            except Exception as failure:  # noqa: BLE001 - safe failure; no automatic retries
+                result, error = None, f"Operation failed ({type(failure).__name__}). Nothing was retried."
+            self.app.keys.put(("callback", lambda: finish(result, error)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def report_bug(self):
+        window = tk.Toplevel(self.root)
+        window.title("Report a Bug - Kaho")
+        window.geometry("560x480")
+        ttk.Label(window, text="Describe the problem. Review before sending to Kaho's developer.",
+                  wraplength=510).pack(padx=20, pady=15)
+        description = tk.Text(window, height=10, wrap="word")
+        description.pack(fill="both", expand=True, padx=20)
+        email, attach = tk.StringVar(), tk.BooleanVar(value=False)
+        ttk.Label(window, text="Email (optional)").pack(anchor="w", padx=20, pady=(12, 0))
+        ttk.Entry(window, textvariable=email).pack(fill="x", padx=20)
+        ttk.Checkbutton(window, text="Include local log (review it for private text first)", variable=attach).pack(
+            anchor="w", padx=20, pady=10)
+        send = ttk.Button(window, text="Review and send", style="Accent.TButton")
+        send.pack(side="right", padx=20, pady=15)
+
+        def submit():
+            if self.app.settings.offline:
+                messagebox.showinfo("Offline mode", "Reports cannot be sent while offline mode is on.", parent=window)
+                return
+            try:
+                log = ""
+                if attach.get():
+                    path = self.app.store.directory / "kaho.log"
+                    if path.exists():
+                        with path.open("rb") as stream:
+                            stream.seek(max(0, path.stat().st_size - 40000))
+                            log = stream.read(40000).decode("utf-8", errors="replace")
+                payload = windows_services.report_payload(
+                    self.app.settings, description.get("1.0", "end"), email.get(), log)
+                preview, text = self.editor("Review bug report - nothing sent yet", json.dumps(payload, indent=2))
+                text.configure(state="disabled")
+                def confirmed():
+                    if send.instate(["disabled"]):
+                        return
+                    if not messagebox.askyesno("Send report?", "Send exactly this report to Kaho's developer?",
+                                               parent=preview):
+                        return
+                    if self.app.settings.offline:
+                        messagebox.showinfo("Offline mode", "Report not sent.", parent=preview)
+                        return
+                    send.state(["disabled"])
+                    preview.destroy()
+                    self.background(window, lambda: windows_services.send_report(payload, self.app.settings.offline),
+                                    lambda report: messagebox.showinfo("Report sent",
+                                        f"Report {report} was submitted. Thank you.", parent=window))
+                ttk.Button(preview, text="Send report", command=confirmed).pack(side="right", padx=15, pady=10)
+            except (ValueError, OSError) as error:
+                messagebox.showerror("Report", str(error) if isinstance(error, ValueError) else
+                                     "Could not read the selected log.", parent=window)
+        send.configure(command=submit)
+        ttk.Button(window, text="Open email draft", command=lambda: webbrowser.open(
+            f"mailto:{windows_services.REPORT_EMAIL}?subject=Kaho%20bug%20report&body=" +
+            urllib.parse.quote(description.get("1.0", "end")[:5000]))).pack(side="left", padx=20, pady=15)
+        return window
+
+    def check_updates(self, automatic=False):
+        if self.app.settings.offline or (automatic and not self.app.settings.check_updates):
             if self.app.state == "ready":
                 self.status.set("Update checks are disabled.")
             return
 
         def check():
             try:
-                request = urllib.request.Request(
-                    "https://api.github.com/repos/utsavanand/kaho/releases/latest",
-                    headers={"User-Agent": "Kaho-Windows"},
-                )
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    release = json.loads(response.read(100_000))
-                version = release.get("tag_name", "")
-                self.app.keys.put(("update", str(version)))
+                self.app.keys.put(("update", windows_services.check_update()))
             except Exception:  # noqa: BLE001 - optional update checks never stop dictation
-                self.app.keys.put(("update", "unavailable"))
+                self.app.keys.put(("update", {"error": "Update check unavailable. Try again later."}))
 
         threading.Thread(target=check, daemon=True).start()
+
+    def offer_update(self, update):
+        if self.app.settings.offline or self.app.state != "ready":
+            return
+        if not update or "error" in update:
+            self.status.set(update["error"] if update else
+                            "No newer verified Windows installer is published. macOS downloads are not Windows apps.")
+            return
+        if not messagebox.askyesno("Windows update", f"Download Kaho {update['version']} and open Windows "
+                                  "App Installer? Windows will verify the signed package and publisher "
+                                  "before you approve installation.", parent=self.root):
+            return
+        self.status.set("Downloading Windows update. The installed app is not modified.")
+        last_percent = [-1]
+        def progress(done, total):
+            percent = int(done * 100 / total)
+            if percent != last_percent[0]:
+                last_percent[0] = percent
+                self.app.keys.put(("callback", lambda percent=percent: self.status.set(
+                    f"Downloading Windows update: {percent}%") if self.app.state == "ready" else None))
+        def complete(path):
+            if self.app.settings.offline or self.app.state != "ready":
+                self.status.set("Update downloaded; finish dictation and check again to install.")
+                return
+            os.startfile(path)
+            self.status.set("Windows App Installer opened. Approve there; quit Kaho if prompted.")
+        self.background(self.root, lambda: windows_services.download_update(
+            update, self.app.store.directory / "updates", progress,
+            cancelled=lambda: self.app.closed or self.app.settings.offline),
+            complete)
 
     def close(self):
         self.stop_startup()

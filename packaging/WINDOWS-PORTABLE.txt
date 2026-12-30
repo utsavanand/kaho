@@ -47,10 +47,27 @@ The native rewrite helpers/licenses are under _internal\native-rewrite.
 No benchmark is included or run at startup. GPU/NPU acceleration is not enabled.
 
 Edit selected text (default Hold shortcut):
+  Select text and hold Right Shift alone. Wait for Instruction, speak, release.
+  If Right Shift is the recording hotkey, hold Right Ctrl alone instead.
+  Read-only/unknown-editability selections are copied, not automatically replaced.
+  When UI Automation cannot read the selection, use the two-key method:
   Select text in the destination app. Hold Right Shift, then hold Right Alt.
   Wait for Instruction, speak the edit, and release both keys.
   Keep the app focused until the replacement arrives. Rewrite can be Off.
   Kaho's recording button does not edit an external selection.
+
+Cloud speech is optional under Settings > Transcription. It sends audio and
+spelling hints to the selected provider only after consent. Local speech remains
+the fallback. Model discovery and key verification use the shared cloud provider
+catalog; keys stay in Windows Credential Manager.
+
+Report a Bug previews its complete payload before Send. Logs are opt-in.
+Offline mode blocks cloud AI, reports and update checks.
+
+Check for Windows updates offers only newer stable MSIX packages with a published
+digest. After confirmation, Kaho downloads/verifies the package and opens Windows
+App Installer, which checks publisher trust before installation. No signed Windows
+channel is published yet. This ZIP is still an unsigned development preview.
 
 This is a CPU-oriented build. GPU acceleration and a clean-PC/Windows-version
 compatibility matrix are not certified. Frozen import/native/Tk/process-spawn

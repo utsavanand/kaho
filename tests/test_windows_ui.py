@@ -352,7 +352,7 @@ class WindowsUITests(unittest.TestCase):
             backend = next(widget for widget in descendants(window)
                            if isinstance(widget, ttk.Combobox) and "OpenAI" in widget.cget("values"))
             backend.set("OpenAI")
-            for index in range(4):
+            for index in range(len(notebook.tabs())):
                 notebook.select(index)
                 self.root.update()
                 for widget in descendants(window):
@@ -364,6 +364,97 @@ class WindowsUITests(unittest.TestCase):
                             self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(),
                                                  window.winfo_rooty() + window.winfo_height())
             window.destroy()
+
+    def test_cloud_speech_requires_consent_and_footer_never_claims_local_audio(self):
+        self.app.settings = Settings(check_updates=False)
+        window = self.ui.settings()
+        provider = next(widget for widget in descendants(window)
+                        if isinstance(widget, ttk.Combobox) and "Deepgram" in widget.cget("values"))
+        provider.set("OpenAI")
+        save = next(widget for widget in descendants(window)
+                    if isinstance(widget, ttk.Button) and widget.cget("text") == "Save settings")
+        with (mock.patch("windows_ui.messagebox.askyesno", return_value=False) as consent,
+              mock.patch("windows_ui.CloudClient.discover") as discover):
+            save.invoke()
+        consent.assert_called_once()
+        discover.assert_not_called()
+        self.assertEqual(self.app.settings.stt_backend, "local")
+        window.destroy()
+        self.app.settings = dataclasses.replace(self.app.settings, stt_backend="openai")
+        self.ui.refresh_hint()
+        self.assertEqual(self.ui.privacy_note.get(), "Cloud audio enabled")
+        self.app.settings.offline = True
+        self.ui.refresh_hint()
+        self.assertEqual(self.ui.privacy_note.get(), "Audio stays local")
+
+    def test_new_cloud_key_is_verified_before_vault_and_settings_writes(self):
+        self.app.settings = Settings(check_updates=False)
+        window = self.ui.settings()
+        provider = next(widget for widget in descendants(window)
+                        if isinstance(widget, ttk.Combobox) and "Deepgram" in widget.cget("values"))
+        provider.set("OpenAI")
+        entries = [widget for widget in descendants(window)
+                   if isinstance(widget, ttk.Entry) and widget.cget("show") == "*"]
+        entries[-1].insert(0, "synthetic-key")
+        save = next(widget for widget in descendants(window)
+                    if isinstance(widget, ttk.Button) and widget.cget("text") == "Save settings")
+        steps = []
+        with (mock.patch("windows_ui.messagebox.askyesno", return_value=True),
+              mock.patch("windows_ui.CloudClient.discover", side_effect=lambda *_: steps.append("verify")),
+              mock.patch("windows_features.Credentials.set", side_effect=lambda *_: steps.append("vault")),
+              mock.patch.object(self.ui, "background", side_effect=lambda _window, work, done: done(work()))):
+            save.invoke()
+        self.assertEqual(steps, ["verify", "vault"])
+        self.assertEqual(self.app.store.load().stt_backend, "openai")
+        self.assertNotIn("synthetic-key", (self.app.store.directory / "settings.json").read_text())
+
+    def test_report_preview_and_confirmation_are_required_and_log_is_opt_in(self):
+        self.app.settings = Settings(check_updates=False)
+        (self.app.store.directory / "kaho.log").write_text("Synthetic private log.")
+        window = self.ui.report_bug()
+        description = next(widget for widget in descendants(window) if isinstance(widget, tk.Text))
+        description.insert("1.0", "Synthetic bug report.")
+        review = next(widget for widget in descendants(window)
+                      if isinstance(widget, ttk.Button) and widget.cget("text") == "Review and send")
+        with (mock.patch("windows_ui.windows_services.send_report", return_value=7) as send,
+              mock.patch("windows_ui.messagebox.showinfo"),
+              mock.patch("windows_ui.messagebox.askyesno", return_value=False) as consent,
+              mock.patch.object(self.ui, "background", side_effect=lambda _window, work, done: done(work()))):
+            review.invoke()
+            send.assert_not_called()
+            preview = next(widget for widget in self.root.winfo_children()
+                           if isinstance(widget, tk.Toplevel) and widget.title().startswith("Review bug report"))
+            submit = next(widget for widget in descendants(preview)
+                          if isinstance(widget, ttk.Button) and widget.cget("text") == "Send report")
+            submit.invoke()
+            send.assert_not_called()
+            consent.return_value = True
+            submit.invoke()
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0]["log"], "")
+            self.assertNotIn("Synthetic private", str(send.call_args))
+
+    def test_declining_an_update_never_downloads_or_launches_an_installer(self):
+        self.app.settings = Settings(check_updates=False)
+        update = {"version": "v3.0.0"}
+        with (mock.patch("windows_ui.messagebox.askyesno", return_value=False),
+              mock.patch.object(self.ui, "background") as background,
+              mock.patch("windows_ui.os.startfile") as launch):
+            self.ui.offer_update(update)
+        background.assert_not_called()
+        launch.assert_not_called()
+
+    def test_manual_update_check_works_with_automatic_checks_disabled_but_not_offline(self):
+        self.app.settings = Settings(check_updates=False)
+        with mock.patch("windows_ui.threading.Thread") as thread:
+            self.ui.check_updates(automatic=True)
+            thread.assert_not_called()
+            self.ui.check_updates()
+            thread.return_value.start.assert_called_once()
+            thread.reset_mock()
+            self.app.settings = dataclasses.replace(self.app.settings, offline=True)
+            self.ui.check_updates()
+            thread.assert_not_called()
 
     def test_waveform_responds_to_audio_and_instruction_replaces_it(self):
         self.app.state = "recording"

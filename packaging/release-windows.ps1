@@ -85,7 +85,8 @@ $oldTmp = $env:TMP
 $complete = $false
 $sourceHashes = @{}
 foreach ($source in @('kaho_windows.py', 'windows_capture.py', 'windows_desktop.py',
-        'windows_features.py', 'windows_ui.py', 'windows_smoke.py', 'windows_speech.py', 'windows_rewrite.py', 'cloud.py')) {
+        'windows_features.py', 'windows_ui.py', 'windows_smoke.py', 'windows_speech.py', 'windows_rewrite.py',
+        'windows_selection.py', 'windows_services.py', 'cloud.py')) {
     $sourceHashes[$source] = (Get-FileHash -LiteralPath (Join-Path $root $source)).Hash.ToLowerInvariant()
 }
 try {

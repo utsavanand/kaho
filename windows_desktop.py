@@ -66,6 +66,14 @@ class WindowsDesktop:
             hotkey, (0xA0, 0xA1))
         return any(self.user32.GetAsyncKeyState(key) & 0x8000 for key in keys)
 
+    def selection_held(self, key):
+        expected = 0xA3 if key == "ctrl_r" else 0xA1
+        return bool(self.user32.GetAsyncKeyState(expected) & 0x8000) and not any(
+            self.user32.GetAsyncKeyState(other) & 0x8000
+            for other in (0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C, 0x01, 0x02, 0x04)
+            if other != expected
+        )
+
     def type_text(self, text, target):
         # Unicode packets do not use the clipboard or translate AltGr/layout shortcuts.
         encoded = text.encode("utf-16-le")
@@ -254,7 +262,7 @@ class Clipboard:
 
 
 def _read_context(connection, target, own_pid, screen_words):
-    selected, texts = None, []
+    selected, texts, editable = None, [], False
     try:
         import uiautomation as auto
 
@@ -269,6 +277,8 @@ def _read_context(connection, target, own_pid, screen_words):
         pattern = focused.GetTextPattern()
         if pattern:
             selected = "".join(item.GetText(12000) for item in pattern.GetSelection())[:12000]
+        value_pattern = focused.GetValuePattern()
+        editable = bool(value_pattern and not value_pattern.IsReadOnly)
         if screen_words:
             pending, count, size = [top], 0, 0
             while pending and count < 150 and size < 8000:
@@ -287,9 +297,9 @@ def _read_context(connection, target, own_pid, screen_words):
                         texts.append(value)
                         size += len(value)
                 pending.extend(reversed(control.GetChildren()[:40]))
-        connection.send({"selection": selected, "texts": texts})
+        connection.send({"selection": selected, "texts": texts, "editable": editable})
     except Exception:  # noqa: BLE001 - unsupported/hung accessibility providers are optional context
-        connection.send({"selection": selected, "texts": texts})
+        connection.send({"selection": selected, "texts": texts, "editable": editable})
     finally:
         connection.close()
 

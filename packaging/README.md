@@ -70,6 +70,46 @@ token's logits. Native workers use inherited anonymous pipes, retain models
 between requests, and exit if their parent exits. Cancelled native rewrites
 discard the worker and reload lazily on the next request.
 
+## Windows MSIX installation and updates
+
+MSIX is the Windows-managed distribution path: Start registration, same-identity
+upgrades and Settings > Apps removal, with Windows verifying the entire signed
+payload. It avoids a custom installer or a self-overwriting running EXE.
+
+First build the ZIP candidate above. Then, with Windows SDK packaging tools and
+an approved existing publisher certificate:
+
+```powershell
+.\packaging\release-windows-msix.ps1 `
+  -Package .\build-release\windows\Kaho-2.4.20-windows-x64-unsigned `
+  -Publisher 'CN=<exact certificate subject>' `
+  -CertificateThumbprint <thumbprint> -SignTool 'C:\path\signtool.exe'
+```
+
+The default stable package identity is `Utsavanand.Kaho`; maintainers must approve
+it and the exact publisher before the first release. The script refuses missing,
+mismatched or expired signing credentials and verifies the signed output.
+It never installs/trusts a certificate, changes policy, installs the package, or
+publishes a release. Windows 10 build 19041+ is required; the x64 package retains
+native ARM64 inference helpers for Windows 11 ARM64.
+
+For **local schema/payload verification only**, pass `-Unsigned -Publisher 'CN=Kaho'`
+instead of signing parameters. The resulting `*-unsigned.msix` is explicitly
+excluded from application updates. Do not sideload it by weakening machine policy.
+
+The app checks upstream stable release assets for
+`Kaho-<major.minor.patch>-windows-x64.msix`, requiring GitHub's SHA-256 asset digest.
+It downloads only after confirmation, validates the full download, and hands the
+local file to Windows App Installer. Windows enforces publisher trust and upgrade
+identity. The disabled-by-default `ms-appinstaller:` web protocol is not used.
+Publish a signed asset through the maintainers' approved release process only
+after clean-machine acceptance; adding this builder does not publish a channel.
+
+The MSIX schema and full payload can be validated without installation. Actual
+certificate trust, install/upgrade/rollback/removal, Start activation, profile
+migration and Windows-managed data isolation require a clean Windows VM and
+approved signing. Do not infer those outcomes from a ZIP or MakeAppx smoke test.
+
 ### Windows release alignment
 
 The established macOS product is the reference, not a separate Windows product
@@ -79,12 +119,12 @@ artifact**, not a substitute for the macOS distribution experience.
 | Area | macOS product | Windows contribution |
 | --- | --- | --- |
 | No developer prerequisites | Self-contained `.app` in DMG/ZIP | Self-contained EXE folder; no Python required |
-| Installation and trust | Signed/notarized app, Applications placement, Homebrew option | Unsigned ZIP preview and optional shortcuts; launcher signing hook exists but is not a complete signed distribution |
-| Updates | In-app verified replacement | Notifications and manual replacement only |
+| Installation and trust | Signed/notarized app, Applications placement, Homebrew option | MSIX builder signs/verifies the full payload; trusted publisher and clean-machine acceptance still required; ZIP remains a preview |
+| Updates | In-app verified replacement | Confirmed Windows-only download, size/SHA-256 verification and Windows App Installer handoff; no signed channel published yet |
 | Core interaction | Hold/tap, hands-free, recording pill, spoken edits | Same interaction and rewrite labels, with Windows key mappings; Tk/tray rendering differs |
 | Models | Local MLX inference; first-use downloads | Local CPU inference with first-use downloads; accuracy/latency are not equivalent |
 | Privacy and safety | Local by default, explicit cloud opt-in | Same intent, plus Windows-specific clipboard/focus safeguards |
-| Feature parity | Includes standalone selection hotkey, cloud transcription/discovery, report submission | These features are not implemented or fully matched |
+| Feature parity | Includes standalone selection hotkey, cloud transcription/discovery, report submission | Implemented with consent, local fallback, reviewed submission and conservative selection guards; live-device/provider acceptance still required |
 
 Before a supported Windows release, maintainers must approve the Windows
 installation/update approach, establish publisher signing and payload trust,

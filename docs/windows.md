@@ -39,7 +39,7 @@ Here, **portable** means an extract-and-run ZIP app without a setup wizard.
 It does not mean all data stays beside the EXE: settings/history live under
 `%LOCALAPPDATA%\Kaho`, and downloaded models use the Hugging Face cache.
 
-1. Copy `Kaho-2.4.19-windows-x64-unsigned.zip` and its adjacent `.zip.sha256` file
+1. Copy `Kaho-2.4.20-windows-x64-unsigned.zip` and its adjacent `.zip.sha256` file
    from `build-release\windows` to the other Windows PC.
 2. Compare `Get-FileHash <zip-path> -Algorithm SHA256` with the provided checksum.
    Extract the entire ZIP into a permanent folder; keep `Kaho.exe` and `_internal`
@@ -71,6 +71,30 @@ Get-Content $report
 
 Exit code zero and `"ok": true` confirm native dependency/CPU-engine loading, Tk,
 and spawned subprocess startup. This is not a microphone or real-app paste test.
+
+### Windows-managed installation and updates
+
+Maintainers can now produce a signed `.msix` using the
+[MSIX build](../packaging/README.md#windows-msix-installation-and-updates).
+Open an approved signed package in Windows App Installer to install Kaho and its
+Start entry. Windows manages same-identity upgrades and removal through Settings
+> Apps. This path needs Windows 10 build 19041+ or Windows 11, including x64
+emulation on ARM64.
+
+**Check for Windows updates** looks only for newer, stable Windows MSIX assets in
+the upstream repository. It never offers a Mac download, unsigned preview, or
+downgrade. With your confirmation, Kaho downloads the package with progress,
+checks its size and GitHub-provided SHA-256 digest, and opens Windows App Installer.
+Windows then verifies the full package signature, publisher and package identity
+before installation. No running files are overwritten by Kaho.
+
+There is no published signed Windows channel yet. Until the publisher identity
+and certificate are approved and clean-machine acceptance passes, use the ZIP
+preview; the update screen will correctly say no newer verified installer is
+published. Do not enable Developer Mode, trust a test certificate, or disable
+SmartScreen to bypass these gates. MSIX has Windows-managed app-data isolation:
+profile migration, cache sharing, and data retention on uninstall must be checked
+on a clean machine before moving an existing ZIP/source profile to MSIX.
 
 ### Build a candidate
 
@@ -335,12 +359,13 @@ Microsoft documents the [audio-capture redirection controls and policy precedenc
 | Words on screen | Bounded UI Automation reads of the original window; optional, per-recording, in memory |
 | Spoken instructions | Hold Right Shift when Right Alt records; Left Ctrl when Left Alt records; otherwise Left Shift. Release to resume the message |
 | Edit selected text | Instruction-only dictation rewrites the selection; UI Automation with Ctrl+C fallback |
+| Standalone selection edit | Hold Right Shift alone after selecting text; Right Ctrl if Right Shift records. Confirmed selection required before microphone startup; read-only/unknown editability copies the result |
 | Off / Clean up / Structured / Caveman | Same mode labels as macOS; local Qwen3-4B-Instruct-2507 GGUF, confident-clean shortcut and clean-mode negation guard |
-| Optional API rewriting | OpenAI, Anthropic, or OpenAI-compatible endpoint; local fallback on failure |
+| Optional cloud AI | Same shared provider catalog as macOS; speech and rewrite have separate opt-in, verified keys, Auto model discovery and local fallback |
 | Clipboard | Materialized text, HTML/RTF, DIB images and file lists; delayed restore that respects newer copies; unreadable formats use clipboard-free Unicode insertion |
 | History and settings | Persistent local profile, history opt-out, copy/clear, recent-transcript tray menu |
 | Recovery | Separate bounded microphone process, error recovery, restart, single-instance lock per profile |
-| Diagnostics and updates | Local editable report draft, content-free rotating log, optional GitHub release notification |
+| Diagnostics and updates | Previewed/confirmed bug submission, opt-in log, email draft fallback; verified Windows-only downloads handed to App Installer |
 
 With **Right Alt** as the recording shortcut, hold **Right Shift** to mark
 instructions; Left Shift and Ctrl do not mark prompts with this binding.
@@ -365,6 +390,18 @@ menus or participate in shortcuts such as Alt+Tab; those presses can trigger
 recording too. Right Alt can act as AltGr on some layouts; RDP must forward it.
 
 ### Edit selected text
+
+**Simplest gesture:** select text, hold **Right Shift alone**, wait for
+**Instruction**, speak the edit, and release. If Right Shift is the recording
+hotkey, use **Right Ctrl alone** instead. A brief tap, typing a capital,
+Shift-arrow, or Shift-click does not start this gesture. It is disabled with
+**No shortcut**.
+
+Kaho requires a selection from UI Automation before opening the microphone.
+No supported selection means no recording; use the two-key method below for
+apps that need the clipboard fallback. Read-only or unconfirmed editability
+copies the edit rather than typing over the selection. Escape, a changed window,
+or another keyboard/mouse action cancels the standalone edit.
 
 To edit existing text with the default **Right Alt / Hold** binding:
 
@@ -402,8 +439,7 @@ The waveform app icon follows `assets/logo.svg`. The tray remains available when
 the main window is closed. Rewrite/trigger names and common recording phases are
 checked against the canonical macOS dictionaries in `kaho.py` by
 `tests.test_windows_ui.MacOSContractTests`, so upstream label drift fails a test.
-The reference macOS checkout is v2.4.11 plus upstream fixes (`c4bb0e8`);
-this is not an automatic updater.
+The reference macOS checkout is v2.4.11 plus upstream fixes (`c4bb0e8`).
 
 Windows retains an optional record/copy window and maps Option to Right Alt.
 Its solid rounded pill approximates the Mac frosted-glass HUD; it does not claim
@@ -428,14 +464,35 @@ packaging, and inference remain unchanged.
 - `windows_ui.py` owns the Windows presentation, including its optional editor.
   Settings and credentials are not migrated to or from the macOS profile.
 
-This port keeps the existing Windows scope instead of silently enabling new
-upstream features. Audio transcription remains local-only. Cloud rewriting
-exposes OpenAI, Anthropic and custom endpoints, not upstream's full provider or
-Auto-model-discovery UI. Right Shift marks an instruction during an existing
-recording; standalone Right Shift selection recording is not provided. Updates
-are notifications, and bug reports remain local drafts. Full parity for cloud
-transcription, model discovery, standalone edits and automatic updates requires
-separate UX/privacy acceptance and release work.
+`windows_selection.py` owns the standalone gesture state machine;
+`windows_services.py` owns reviewed reports and Windows-only update selection
+and integrity checks. Packaging is still independent of optional benchmarks.
+
+### Cloud AI and reports
+
+**Settings > Transcription** selects OpenAI, Groq, Deepgram, or a custom
+OpenAI-compatible service. **Settings > Writing** also supports Anthropic,
+Google Gemini and OpenRouter for rewriting. Both default to **On this PC**.
+Cloud speech receives recorded audio and dictionary/screen spelling hints;
+cloud rewriting receives text and instructions. Each has a separate consent
+prompt before enabling/changing the provider. Live previews remain local.
+
+Use **Verify key and find models** to populate the model selector, or keep
+`auto`. Auto asks the configured service for accessible models and uses the
+upstream ranking, caching its list in memory for a day. An explicit model is
+preserved. New keys are verified before saving in Windows Credential Manager;
+speech and rewrite keys are stored separately, never in settings. Existing
+rewrite keys are preserved. Custom rewrite URLs are full completion
+endpoints; speech URLs are API base URLs. Failed cloud speech falls back to the
+already-loaded local model, with a warning. Local model startup is still required
+even when cloud speech is selected.
+
+**Report a Bug** in the tray opens a form. The full payload is shown before a
+second confirmation sends it to the existing Kaho reporting service. Logs are
+off by default; review them before including them. Diagnostics use a whitelist,
+not the full settings/profile. No retry occurs after an ambiguous submission.
+**Open email draft** opens a draft containing your description; it does not send
+mail or silently attach logs. Offline mode blocks network submission.
 
 ### Models and performance
 
@@ -474,16 +531,18 @@ preview stitching errors into the pasted transcript.
 - Screen context and spoken instructions are not saved separately. Screen words
   may influence the resulting transcript; an edited selection becomes the
   resulting transcript. That output is subject to the history setting.
-- API keys are stored in Windows Credential Manager, scoped to provider and
+- API keys are stored in Windows Credential Manager, scoped to speech/rewrite, provider and
   endpoint origin, never in the JSON settings. Changing an endpoint requires a
   key for that endpoint. Remote rewriting sends the transcript/selected text and
   instruction, **never audio or the raw screen-context collection**.
 - Remote rewriting is optional; the default is local. The Settings UI requests
   confirmation when enabling/changing a remote provider. HTTPS is required,
   except for loopback HTTP servers; redirects are rejected.
-- `--offline` uses cached models and disables remote rewriting and release checks.
+- `--offline` uses cached models and disables cloud transcription, remote rewriting,
+  report submission and release checks.
   Update checks are otherwise enabled by default and contact GitHub. There is no
-  telemetry submission; diagnostic reports stay local until you share them.
+  automatic telemetry submission; a report leaves the machine only after its
+  explicit preview and Send confirmation.
 - Auto-paste requests exclusion from Windows clipboard history/cloud sync and
   restores the previous supported formats after about 1.5 seconds, unless another
   copy happened. Other clipboard readers can still observe transient content.
@@ -504,7 +563,7 @@ It does not produce a signed installer or certify live microphone, RDP, or
 real-app paste behavior. Hosted CI must pass before merge.
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_windows_speech tests.test_windows_rewrite tests.test_native_build tests.test_cloud -v
+.\.venv\Scripts\python.exe -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_windows_speech tests.test_windows_rewrite tests.test_native_build tests.test_windows_experience tests.test_cloud -v
 .\.venv\Scripts\python.exe -m ruff check . packaging\Kaho.spec packaging\Kaho-windows.spec
 .\.venv\Scripts\python.exe -X utf8 tools\check_docs_sync.py
 .\.venv\Scripts\python.exe kaho_windows.py --self-test "$env:TEMP\kaho-smoke.json"
@@ -557,12 +616,13 @@ server with synthetic keys; no paid/live provider is contacted.
 
 ### Remaining differences and manual checks
 
-- Source install and unsigned portable EXE: no signed Windows installer.
-  GitHub release notifications do not install updates; Mac downloads are not
-  Windows packages. Autostart is not registered automatically.
+- Source install and unsigned ZIP remain previews. MSIX build and update
+  handoff are implemented, but publisher signing, an approved release channel,
+  clean-machine profile migration/upgrade/uninstall and ARM64 acceptance remain
+  external release gates. Autostart is not registered automatically.
 - Tk/tray UI and CPU model behavior differ from macOS. Download status is textual,
-  not a percentage progress bar. Diagnostics produce a local draft, not an
-  automatically addressed mail draft with attachments.
+  not a percentage progress bar. Update downloads show percentages. Email
+  drafts contain the description only; reviewed submission can include a log.
 - Foreground protection identifies the top-level window, not a field/tab within
   it. Check the destination before dictating sensitive text.
 - UI Automation support varies across desktop, browser, Electron and terminal
@@ -590,6 +650,9 @@ each run; do not record actual dictation or credentials in a shared report.
 | Focus/privacy | Switching windows blocks insertion; held modifiers block insertion; password fields are rejected; newer clipboard contents win |
 | Offline | Cached models work without network; missing models and failed/oversized rewrites preserve the transcript |
 | Distribution | Build/sign a self-contained artifact, verify clean-machine installation and upgrade/uninstall, then validate its published digest |
+| Cloud AI | Synthetic opt-in requests with authorized test keys; provider/model discovery, revoked keys, timeout fallback, offline blocking and cancellation |
+| Standalone edit | Right Shift / alternate Right Ctrl; no selection, password/read-only fields, Shift-click/typing, release during selection lookup and focus loss |
+| Reports | Only an explicitly approved synthetic report; confirm private log opt-in, offline blocking and service refusal without duplicate retries |
 
 The Windows unit/UI and shared-provider suites run locally on Windows. The
 macOS frontend and dependency lock remain unchanged; shared `cloud.py` rejects

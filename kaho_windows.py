@@ -15,6 +15,7 @@ from windows_desktop import Clipboard, ContextReader, Instance, WindowsDesktop
 from windows_features import (
     HOTKEYS,
     MODES,
+    CloudClient,
     Rewriter,
     Settings,
     Store,
@@ -23,6 +24,7 @@ from windows_features import (
     screen_terms,
     split_audio,
 )
+from windows_selection import SelectionGesture
 from windows_speech import SPEECH_ENGINES, load_model
 
 KEY_ALIASES = {"alt_gr": "alt_r", "alt": "alt_l", "shift": "shift_l", "ctrl": "ctrl_l"}
@@ -47,6 +49,8 @@ class Job:
     started: float = field(default_factory=time.monotonic)
     peak: float = 0.0
     result_completed: bool = False
+    selection_only: bool = False
+    copy_only: bool = False
 
     def mark_instruction(self, enabled, frame):
         if enabled and self.instruction_start is None:
@@ -191,26 +195,43 @@ class Worker:
         self.rewriter = Rewriter(lambda text: self.events.put(("phase", self.active_job, text)))
         self.thread = threading.Thread(target=self.run, name="Kaho inference", daemon=True)
 
+    def decode(self, model, audio, job, vocabulary):
+        import numpy as np
+
+        settings = job.settings or self.options
+        if job.cancelled.is_set():
+            return ""
+        if settings.stt_backend != "local" and not settings.offline and len(audio) >= SAMPLE_RATE * 0.3 and (
+                float(np.max(np.abs(audio), initial=0)) >= 0.002):
+            try:
+                self.events.put(("phase", job, "Transcribing with the selected cloud provider..."))
+                return CloudClient(settings, "stt").transcribe(
+                    audio, SAMPLE_RATE, settings.language, [value.strip() for value in vocabulary.split(",") if value])
+            except Exception:  # noqa: BLE001 - never expose provider response bodies or credentials
+                job.warning = "Cloud transcription unavailable; used the local speech model."
+                self.events.put(("phase", job, "Cloud unavailable. Transcribing locally..."))
+        return transcribe(model, audio, settings.language, vocabulary)
+
     def process_audio(self, model, audio, job):
         settings = job.settings or self.options
         context = job.context.take() if job.context else {}
         job.context = None
         if context.get("protected"):
             raise RuntimeError("Protected field or focus changed; nothing will be pasted.")
-        selection = context.get("selection") if job.target else ""
+        selection = job.selection if job.selection_only else context.get("selection") if job.target else ""
         job.selection = selection or ""
         terms = [*job.dictionary, *screen_terms(context.get("texts", []), job.dictionary)]
         vocabulary = ", ".join([*terms, settings.vocabulary]).strip(", ")
         message, instruction = split_audio(audio, job.spans)
         if len(instruction):
-            job.instruction = transcribe(model, instruction, settings.language, ", ".join(job.dictionary))
+            job.instruction = self.decode(model, instruction, job, ", ".join(job.dictionary))
         if job.spans and not job.instruction:
             job.warning = "Instruction not understood; no spoken edit was applied."
         if job.cancelled.is_set():
             return ""
         # Preview boundaries can cut words in half. Decode the complete message
         # once at release rather than committing a truncated preview hallucination.
-        text = transcribe(model, message, settings.language, vocabulary)
+        text = self.decode(model, message, job, vocabulary)
         text = respell(text, job.dictionary)
         if job.cancelled.is_set():
             return ""
@@ -270,7 +291,10 @@ class Worker:
             self.events.put(("load_error", None, str(error) if isinstance(error, RuntimeError)
                              else type(error).__name__))
             return
-        self.events.put(("ready", None, f"Ready to dictate. {self.speech_engine}; audio stays on this PC."))
+        privacy = ("cloud transcription enabled; audio goes to your selected provider."
+                   if self.options.stt_backend != "local" and not self.options.offline
+                   else "audio stays on this PC.")
+        self.events.put(("ready", None, f"Ready to dictate. {self.speech_engine}; {privacy}"))
         while True:
             command, job = self.commands.get()
             try:
@@ -288,7 +312,7 @@ class Worker:
                         continue
                     if self.store:
                         job.dictionary = self.store.dictionary()
-                        if job.target:
+                        if job.target and not job.selection_only:
                             job.context = ContextReader(job.target, job.settings.screen_words)
                     self.capture = Capture(job.settings.device)
                     self.capture.start()
@@ -331,7 +355,7 @@ class Worker:
 
 class App:
     def __init__(self, root, options, store=None):
-        from pynput import keyboard
+        from pynput import keyboard, mouse
 
         from windows_ui import UI
 
@@ -349,13 +373,21 @@ class App:
         self.status = self.ui.status
         self.hotkey = Hotkey(self.settings.hotkey, self.settings.trigger, self.keys.put,
                              self.desktop.foreground, double_tap=True)
+        self.selection_gesture = SelectionGesture(time.monotonic, self.desktop.foreground, self.keys.put)
+        self.selection_probe = None
         self.listener = keyboard.Listener(
-            on_press=lambda key: self.hotkey.press(getattr(key, "name", None)),
-            on_release=lambda key: self.hotkey.release(getattr(key, "name", None)),
+            on_press=lambda key: self.keys.put(("key_down", getattr(key, "name", None) or str(key))),
+            on_release=lambda key: self.keys.put(("key_up", getattr(key, "name", None) or str(key))),
+        )
+        self.mouse_listener = mouse.Listener(
+            on_click=lambda _x, _y, button, pressed: self.keys.put(
+                ("key_down" if pressed else "key_up", f"mouse:{button}")),
+            on_scroll=lambda *_args: self.keys.put(("selection_cancel", None)),
         )
         self.keyboard_unavailable = False
         try:
             self.listener.start()
+            self.mouse_listener.start()
         except Exception:  # noqa: BLE001 - global hooks are optional for button-based recording
             self.keyboard_unavailable = True
             self.status.set("Keyboard shortcut unavailable. Use the recording buttons.")
@@ -383,13 +415,18 @@ class App:
         elif self.state == "recording":
             self.stop()
 
-    def start(self, target):
+    def start(self, target, selection=None):
         if self.state != "ready":
             return
         # Our editor renders the result itself; injecting a paste would insert it twice.
         if self.desktop.owns_window(target):
             target = 0
         self.job = Job(target, settings=dataclasses.replace(self.settings))
+        if selection:
+            self.job.selection_only = True
+            self.job.selection = selection["selection"]
+            self.job.copy_only = not selection.get("editable", False)
+            self.job.mark_instruction(True, 0)
         if self.desktop.instruction_held(self.settings.hotkey):
             self.job.mark_instruction(True, 0)
         self.state, self.preview_pending = "recording", False
@@ -400,6 +437,30 @@ class App:
         else:
             self.ui.hide_overlay()
         self.root.after(MAX_SECONDS * 1000, lambda job=self.job: self.stop_if_current(job))
+
+    def close_selection_probe(self):
+        if self.selection_probe:
+            self.selection_probe[0].close()
+            self.selection_probe = None
+
+    def poll_selection(self):
+        gesture = self.selection_gesture
+        gesture.key = "ctrl_r" if self.settings.hotkey == "shift_r" else "shift_r"
+        gesture.tick(self.state == "ready" and self.settings.hotkey != "none")
+        if not self.selection_probe:
+            return
+        reader, target, deadline = self.selection_probe
+        if (not gesture.active or self.desktop.foreground() != target or self.state != "ready"
+                or not self.desktop.selection_held(gesture.key)):
+            self.close_selection_probe()
+            return
+        if not reader.connection.poll(0) and time.monotonic() < deadline:
+            return
+        context = reader.take()
+        self.selection_probe = None
+        if context.get("protected") or not context.get("selection"):
+            return
+        self.start(target, selection=context)
 
     def stop_if_current(self, job):
         if self.job is job:
@@ -439,7 +500,9 @@ class App:
         if self.closed or job is not self.job or job.result_completed:
             return
         blocked = ""
-        if text and job.target and not error and not job.cancelled.is_set():
+        if job.copy_only:
+            blocked = "Selected text is read-only or editability is unknown."
+        if text and job.target and not blocked and not error and not job.cancelled.is_set():
             if self.desktop.foreground() != job.target:
                 blocked = "Destination lost focus."
             elif not self.desktop.can_paste(job.target):
@@ -496,7 +559,34 @@ class App:
         self.root.after(2000, lambda: self.ui.hide_overlay() if self.state == "ready" else None)
 
     def on_key(self, action, target):
-        if action == "cancel":
+        if action in ("key_down", "key_up"):
+            key = KEY_ALIASES.get(target, target)
+            if action == "key_down":
+                self.selection_gesture.press(key)
+                self.hotkey.press(key)
+            else:
+                self.selection_gesture.release(key)
+                self.hotkey.release(key)
+        elif action == "selection_prepare":
+            if (self.state == "ready" and self.selection_gesture.active
+                    and self.mouse_listener.is_alive() and self.listener.is_alive()
+                    and self.desktop.selection_held(self.selection_gesture.key)
+                    and not self.desktop.owns_window(target)):
+                self.close_selection_probe()
+                try:
+                    self.selection_probe = (ContextReader(target, False), target, time.monotonic() + 1.5)
+                except (OSError, RuntimeError):
+                    self.status.set("Selection could not be read. Use the hotkey and instruction key instead.")
+        elif action in ("selection_stop", "selection_cancel"):
+            self.close_selection_probe()
+            if action == "selection_cancel":
+                self.selection_gesture.pending = None
+                self.selection_gesture.active = False
+            if self.job and self.job.selection_only:
+                self.stop() if action == "selection_stop" else self.cancel()
+        elif action == "callback":
+            target()
+        elif action == "cancel":
             self.cancel()
         elif action == "stop" or (action == "toggle" and self.state == "recording"):
             self.stop()
@@ -524,11 +614,13 @@ class App:
             else:
                 getattr(self.ui, target)()
         elif action == "update" and self.state == "ready":
-            self.status.set(f"Upstream release: {target}. Source update only; Mac downloads are not Windows apps.")
+            self.ui.offer_update(target)
 
     def poll(self):
         if self.closed:
             return
+        if hasattr(self, "selection_gesture"):
+            self.poll_selection()
         while not self.keys.empty():
             self.on_key(*self.keys.get_nowait())
             if self.closed:
@@ -604,7 +696,7 @@ class App:
         if time.monotonic() >= self.next_update:
             self.next_update = time.monotonic() + 86400
             if self.settings.check_updates and not self.settings.offline:
-                self.ui.check_updates()
+                self.ui.check_updates(automatic=True)
         if not self.listener.is_alive() and not getattr(self, "keyboard_unavailable", False):
             self.keyboard_unavailable = True
             self.hotkey.reset()
@@ -626,6 +718,8 @@ class App:
             self.job.stop_requested.set()
             self.worker.request_stop(self.job)
         self.listener.stop()
+        self.mouse_listener.stop()
+        self.close_selection_probe()
         self.worker.commands.put(("quit", None))
         self.clipboard.restore_pending()
         self.ui.close()

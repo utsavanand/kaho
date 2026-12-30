@@ -21,6 +21,17 @@ GitHub emails the owner (repo owners watch their repos by default)
 
 If sending fails, Kaho offers the old Mail draft instead.
 
+### Windows frontend
+
+The Windows tray also has **Report a Bug**. It shows the complete JSON payload
+before a separate Send confirmation. Diagnostics are whitelisted; the local log
+is optional and unchecked by default. Offline mode prevents submission.
+Windows uses the same primary reporting endpoint, but deliberately does not
+retry a POST after a network failure because delivery may already have succeeded.
+The **Open email draft** button prepares the user's description without sending
+mail or automatically attaching logs. Automated Windows tests use synthetic
+payloads and mocked transport; they never create live reports.
+
 Why two addresses: Spectrum's "Security Shield" filter (run by CUJO)
 blocks all of `utsava.xyz` for its customers, redirecting to
 `block.charter-prod.hosted.cujo.io`. Vercel's own `.vercel.app` name for

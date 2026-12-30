@@ -106,13 +106,14 @@ def _request(url, headers, data=None, timeout=REWRITE_TIMEOUT, context=None, met
 
 # --- models -----------------------------------------------------------------
 
-def list_models(provider, key, custom_url="", context=None):
+def list_models(provider, key, custom_url="", context=None, *, request=None):
     """Every model id the key can use, as the provider reports them."""
+    request = request or _request
     base = base_url(provider, custom_url)
     if not base:
         raise CloudError("no endpoint set")
     if provider == "deepgram":
-        data = _request(f"{base}/models", _headers(provider, key, False),
+        data = request(f"{base}/models", _headers(provider, key, False),
                         timeout=VERIFY_TIMEOUT, context=context)
         # Architectures ("nova-3") are what /listen takes as the model
         return sorted({m.get("architecture") or m.get("canonical_name", "")
@@ -120,7 +121,7 @@ def list_models(provider, key, custom_url="", context=None):
     url = f"{base}/models"
     if provider == "anthropic":
         url += "?limit=1000"
-    data = _request(url, _headers(provider, key, False), timeout=VERIFY_TIMEOUT, context=context)
+    data = request(url, _headers(provider, key, False), timeout=VERIFY_TIMEOUT, context=context)
     items = data.get("data", data.get("models", [])) if isinstance(data, dict) else data
     ids = []
     for m in items or []:
@@ -131,7 +132,7 @@ def list_models(provider, key, custom_url="", context=None):
     return ids
 
 
-def verify_key(provider, key, custom_url="", context=None):
+def verify_key(provider, key, custom_url="", context=None, *, request=None):
     """Check a key before it is saved. Returns the model ids it can use.
 
     Listing models needs a valid key everywhere except OpenRouter, whose
@@ -139,12 +140,13 @@ def verify_key(provider, key, custom_url="", context=None):
     """
     # OpenRouter's and Deepgram's model lists are public, so they would take
     # any key; these two answer only for a real one
+    request = request or _request
     check = {"openrouter": "/key", "deepgram": "/projects"}.get(provider)
     if check:
-        _request(f"{base_url(provider)}{check}", _headers(provider, key, False),
+        request(f"{base_url(provider)}{check}", _headers(provider, key, False),
                  timeout=VERIFY_TIMEOUT, context=context)
     try:
-        return list_models(provider, key, custom_url, context)
+        return list_models(provider, key, custom_url, context, request=request)
     except CloudError as e:
         # Some self-hosted servers have no model list; the model is typed in
         if provider == "custom" and str(e) == "HTTP 404":
@@ -384,9 +386,10 @@ KEYTERMS_MAX = 50
 
 
 def transcribe(provider, key, model, audio, sample_rate, language=None, terms=(),
-               custom_url="", context=None):
+               custom_url="", context=None, *, request=None):
     """Speech to text. `language` is an ISO code or None to detect; `terms`
     are spellings to favour. Raises CloudError."""
+    request = request or _request
     base = base_url(provider, custom_url)
     if not base or not model:
         raise CloudError("endpoint or model not set")
@@ -397,7 +400,7 @@ def transcribe(provider, key, model, audio, sample_rate, language=None, terms=()
         params += [("keyterm", t) for t in list(terms)[:KEYTERMS_MAX]]
         url = f"{base}/listen?{urllib.parse.urlencode(params)}"
         headers = {**_headers(provider, key, False), "Content-Type": "audio/wav"}
-        data = _request(url, headers, audio_bytes, timeout=STT_TIMEOUT, context=context)
+        data = request(url, headers, audio_bytes, timeout=STT_TIMEOUT, context=context)
         try:
             return data["results"]["channels"][0]["alternatives"][0]["transcript"].strip()
         except (KeyError, IndexError, TypeError, AttributeError):
@@ -416,7 +419,7 @@ def transcribe(provider, key, model, audio, sample_rate, language=None, terms=()
         fields["prompt"] = prompt.rstrip(", ")
     body, ctype = _multipart(fields, audio_bytes)
     headers = {**_headers(provider, key, False), "Content-Type": ctype}
-    data = _request(f"{base}/audio/transcriptions", headers, body,
+    data = request(f"{base}/audio/transcriptions", headers, body,
                     timeout=STT_TIMEOUT, context=context)
     try:
         return data["text"].strip()

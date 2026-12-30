@@ -3,32 +3,36 @@
 import collections
 import dataclasses
 import difflib
+import hashlib
 import json
 import math
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import ClassVar
 
 import cloud
 from windows_rewrite import CpuRewrite, NativeRewrite, RewriteCancelled
 from windows_speech import SPEECH_ENGINES, native_architecture, quiet_download_progress
 
-VERSION = "2.4.19-windows"
+VERSION = "2.4.20-windows"
 REWRITE_REPO = "unsloth/Qwen3-4B-Instruct-2507-GGUF"
 REWRITE_REVISION = "a06e946bb6b655725eafa393f4a9745d460374c9"
 REWRITE_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
 HOTKEYS = ("alt_r", "ctrl_r", "shift_r", "alt_l", "none")
 LANGUAGES = ("auto", "en", "hi", "es", "fr", "de", "pt", "it", "ja", "zh")
 MODES = ("off", "clean", "structured", "caveman")
-BACKENDS = ("local", "openai", "anthropic", "custom")
+BACKENDS = ("local", *cloud.providers_for("rewrite"))
+STT_BACKENDS = ("local", *cloud.providers_for("stt"))
 BACKEND_DEFAULTS = {
-    "openai": (cloud.PROVIDERS["openai"]["base"] + "/chat/completions", "gpt-5"),
-    "anthropic": (cloud.PROVIDERS["anthropic"]["base"] + "/messages", "claude-sonnet-4-5"),
-    "custom": ("", ""),
+    provider: (data["base"] + ("/messages" if provider == "anthropic" else "/chat/completions")
+               if data["base"] else "", cloud.AUTO)
+    for provider, data in cloud.PROVIDERS.items() if "rewrite" in data["kinds"]
 }
 NEGATION = re.compile(r"\b(?:not|never|cannot)\b|n't\b", re.IGNORECASE)
 
@@ -87,6 +91,9 @@ class Settings:
     backend: str = "local"
     api_url: str = ""
     api_model: str = ""
+    stt_backend: str = "local"
+    stt_url: str = ""
+    stt_model: str = "auto"
     screen_words: bool = True
     history_enabled: bool = True
     check_updates: bool = True
@@ -96,6 +103,7 @@ class Settings:
     def validate(self):
         for key, choices in (("hotkey", HOTKEYS), ("trigger", ("hold", "toggle", "both")),
                              ("rewrite", MODES), ("backend", BACKENDS), ("speech_engine", SPEECH_ENGINES),
+                             ("stt_backend", STT_BACKENDS),
                              ("appearance", ("dark", "light"))):
             if getattr(self, key) not in choices:
                 raise ValueError(f"Invalid {key}.")
@@ -111,6 +119,8 @@ class Settings:
             raise ValueError("Enter a model and a language code (or auto).")
         if self.api_url:
             validate_endpoint(self.api_url)
+        if self.stt_url:
+            validate_endpoint(self.stt_url)
         return self
 
 
@@ -256,19 +266,23 @@ def validate_endpoint(url):
 
 
 class Credentials:
+    def __init__(self, kind="rewrite"):
+        self.kind = kind
+
     @staticmethod
-    def name(settings):
+    def name(settings, kind="rewrite"):
         # Changing a provider's URL must never inherit a key for another server.
         default = BACKEND_DEFAULTS.get(settings.backend, ("", ""))[0]
         endpoint = urllib.parse.urlsplit(settings.api_url or default)
-        return f"Kaho/{settings.backend}/{endpoint.scheme}://{endpoint.netloc}"
+        prefix = "Kaho/stt" if kind == "stt" else "Kaho"
+        return f"{prefix}/{settings.backend}/{endpoint.scheme}://{endpoint.netloc}"
 
     def get(self, settings):
         import pywintypes
         import win32cred
 
         try:
-            value = win32cred.CredRead(self.name(settings), win32cred.CRED_TYPE_GENERIC)
+            value = win32cred.CredRead(self.name(settings, self.kind), win32cred.CRED_TYPE_GENERIC)
             blob = value["CredentialBlob"]
             return blob.decode("utf-16-le") if isinstance(blob, bytes) else blob
         except pywintypes.error as error:
@@ -282,12 +296,12 @@ class Credentials:
 
         if key:
             win32cred.CredWrite({"Type": win32cred.CRED_TYPE_GENERIC,
-                                "TargetName": self.name(settings), "UserName": "Kaho",
+                                "TargetName": self.name(settings, self.kind), "UserName": "Kaho",
                                 "CredentialBlob": key.encode("utf-16-le"),
                                 "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE}, 0)
         else:
             try:
-                win32cred.CredDelete(self.name(settings), win32cred.CRED_TYPE_GENERIC, 0)
+                win32cred.CredDelete(self.name(settings, self.kind), win32cred.CRED_TYPE_GENERIC, 0)
             except pywintypes.error as error:
                 if error.winerror != 1168:
                     raise
@@ -295,7 +309,100 @@ class Credentials:
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError("Rewrite endpoint redirects are not allowed.")
+        raise ValueError("Endpoint redirects are not allowed.")
+
+
+class CloudClient:
+    """Shared provider protocols with endpoint-bound Windows credentials."""
+
+    _models: ClassVar[dict] = {}
+    _lock = threading.Lock()
+
+    def __init__(self, settings, kind="rewrite", credentials=None):
+        self.settings, self.kind = settings, kind
+        self.profile = (dataclasses.replace(settings, backend=settings.stt_backend,
+                                           api_url=settings.stt_url or cloud.PROVIDERS.get(
+                                               settings.stt_backend, {}).get("base", ""),
+                                           api_model=settings.stt_model)
+                        if kind == "stt" else settings)
+        self.credentials = credentials or Credentials(kind)
+
+    def request(self, url, headers, data=None, timeout=cloud.REWRITE_TIMEOUT, **_kwargs):
+        validate_endpoint(url)
+        headers = dict(headers)
+        if headers.get("Authorization") == "Bearer ":
+            headers.pop("Authorization")
+        try:
+            request = urllib.request.Request(url, data, headers)
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+                raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise cloud.CloudError("response too large")
+            return json.loads(raw)
+        except urllib.error.HTTPError as error:
+            raise cloud.CloudError(f"HTTP {error.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+            raise cloud.CloudError(type(error).__name__) from None
+
+    def connection(self, key=None):
+        if self.settings.offline:
+            raise cloud.CloudError("offline mode")
+        profile = self.profile
+        base = cloud.base_url(profile.backend, profile.api_url).removesuffix("/messages")
+        # Retain existing full rewrite endpoint overrides, including provider gateways.
+        if profile.api_url:
+            base = cloud.base_url("custom", profile.api_url).removesuffix("/messages")
+        validate_endpoint(base)
+        key = self.credentials.get(profile) if key is None else key
+        if not key and profile.backend != "custom":
+            raise cloud.CloudError("credential missing")
+        return profile.backend, base, key
+
+    def discover(self, key=None):
+        provider, base, key = self.connection(key)
+        # Provider gateways use the same protocol but must never leak keys to the public endpoint.
+        def request(url, *args, **kwargs):
+            default = cloud.base_url(provider)
+            if default and url.startswith(default + "/"):
+                url = base + url[len(default):]
+            return self.request(url, *args, **kwargs)
+
+        ids = cloud.verify_key(provider, key, base, request=request)
+        cache_key = (self.kind, provider, base, hashlib.sha256(key.encode()).digest())
+        with self._lock:
+            self._models[cache_key] = (time.monotonic(), ids)
+        return ids
+
+    def resolve(self):
+        provider, base, key = self.connection()
+        model = self.profile.api_model or cloud.AUTO
+        if model == cloud.AUTO:
+            cache_key = (self.kind, provider, base, hashlib.sha256(key.encode()).digest())
+            with self._lock:
+                cached = self._models.get(cache_key)
+            ids = cached[1] if cached and time.monotonic() - cached[0] < 86400 else self.discover(key)
+            model = cloud.pick(self.kind, provider, ids)
+            if not model:
+                raise cloud.CloudError("no suitable model; choose a model explicitly")
+        return provider, base, key, model
+
+    def chat(self, prompt):
+        provider, base, key, model = self.resolve()
+        def request(url, *args, **kwargs):
+            endpoint = self.profile.api_url or url
+            return self.request(endpoint, *args, **kwargs)
+        return cloud.chat(provider, key, model, prompt, custom_url=base, request=request)
+
+    def transcribe(self, audio, sample_rate, language, terms):
+        provider, base, key, model = self.resolve()
+        def request(url, *args, **kwargs):
+            default = cloud.base_url(provider)
+            if default and url.startswith(default + "/"):
+                url = base + url[len(default):]
+            return self.request(url, *args, **kwargs)
+        return cloud.transcribe(provider, key, model, audio, sample_rate,
+                                None if language == "auto" else language, terms,
+                                custom_url=base, request=request)
 
 
 class Rewriter:
@@ -329,27 +436,7 @@ class Rewriter:
             self.model = None
 
     def cloud(self, settings, prompt):
-        url, model = BACKEND_DEFAULTS[settings.backend]
-        url, model = settings.api_url or url, settings.api_model or model
-        validate_endpoint(url)
-        key = self.credentials.get(settings)
-        if not model or (not key and settings.backend != "custom"):
-            raise ValueError("API model or credential missing.")
-        def request(_url, headers, data, **_kwargs):
-            # Keep endpoint-scoped credentials, redirect rejection and bounded replies.
-            if not key:
-                headers.pop("Authorization", None)
-            req = urllib.request.Request(url, data, headers, method="POST")
-            try:
-                with urllib.request.build_opener(NoRedirect).open(
-                        req, timeout=cloud.REWRITE_TIMEOUT) as response:
-                    return json.loads(response.read(2_000_000))
-            except urllib.error.HTTPError as error:
-                raise cloud.CloudError(f"HTTP {error.code}") from None
-            except (urllib.error.URLError, TimeoutError, OSError) as error:
-                raise cloud.CloudError(type(error).__name__) from None
-
-        return cloud.chat(settings.backend, key, model, prompt, custom_url=url, request=request)
+        return CloudClient(settings, credentials=self.credentials).chat(prompt)
 
     def rewrite(self, text, settings, instruction="", cancelled=None):
         self.warning = ""

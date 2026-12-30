@@ -252,8 +252,8 @@ class AppStateTests(unittest.TestCase):
             app.on_key("update", "v2.4.11")
             app.status.set.assert_not_called()
         app = self.app()
-        app.on_key("update", "v2.4.11")
-        self.assertIn("Upstream release", app.status.set.call_args.args[0])
+        app.on_key("update", None)
+        app.ui.offer_update.assert_called_once_with(None)
 
     def test_model_error_survives_later_update_result(self):
         app = self.app()
@@ -298,6 +298,28 @@ class AppStateTests(unittest.TestCase):
         app.stop()
         app.desktop.can_paste.return_value = False
         return app
+
+    def test_standalone_selection_is_captured_before_worker_start_and_readonly_result_is_copy_only(self):
+        app = self.app()
+        captured = []
+        app.worker.commands.put.side_effect = lambda item: captured.append(
+            (item[1].selection_only, item[1].selection, item[1].instruction_start, item[1].copy_only))
+        app.start(123, selection={"selection": "Thursday meeting.", "editable": False})
+        self.assertEqual(captured, [(True, "Thursday meeting.", 0, True)])
+        app.clipboard, app.keyboard, app.controller = mock.Mock(), mock.Mock(), mock.Mock()
+        with mock.patch.object(windows, "deliver") as deliver:
+            app.on_result(app.job, "Friday meeting.")
+        deliver.assert_not_called()
+        app.clipboard.write.assert_called_once_with("Friday meeting.")
+
+    def test_standalone_edit_is_disabled_if_mouse_hook_is_unavailable(self):
+        app = self.app()
+        app.selection_gesture = mock.Mock(active=True, key="shift_r")
+        app.mouse_listener, app.listener = mock.Mock(), mock.Mock()
+        app.mouse_listener.is_alive.return_value = False
+        with mock.patch.object(windows, "ContextReader") as reader:
+            app.on_key("selection_prepare", 123)
+        reader.assert_not_called()
 
     def test_prompt_and_resume_keeps_one_recording_and_closes_spans_at_stop(self):
         app = self.app()
@@ -607,6 +629,8 @@ class AppStateTests(unittest.TestCase):
         app = self.app()
         app.closed = False
         app.listener = mock.Mock()
+        app.mouse_listener = mock.Mock()
+        app.selection_probe = None
         app.clipboard = mock.Mock()
         app.worker.thread.is_alive.return_value = True
         app.start(123)

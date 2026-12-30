@@ -365,7 +365,7 @@ class ProcessingTests(unittest.TestCase):
                 }):
                     _read_context(connection, 123, 99, False)
                 connection.send.assert_called_once_with(
-                    {"selection": "" if pattern_available else None, "texts": []})
+                    {"selection": "" if pattern_available else None, "texts": [], "editable": False})
 
     def test_cancellation_between_instruction_and_message_stops_pipeline(self):
         import numpy as np
@@ -717,7 +717,7 @@ class ProviderHTTPTests(unittest.TestCase):
                 self.assertNotIn("x-api-key", headers)
 
     def test_redirect_is_not_followed(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(cloud.CloudError):
             self.rewriter.cloud(self.settings("custom", "/redirect"), "Synthetic prompt.")
         self.assertEqual([request[0] for request in self.requests], ["/redirect"])
 

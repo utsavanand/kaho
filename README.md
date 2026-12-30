@@ -48,7 +48,7 @@ telemetry.
 
 This branch includes a separate Windows frontend for **Windows 10/11 x64** and
 **Windows 11 ARM64**. It supports dictation, hands-free recording, selected-text
-edits, local/cloud rewriting, dictionary, settings, and history.
+edits, opt-in cloud transcription and rewriting, dictionary, settings, and history.
 
 - **Windows ZIP app:** extract the entire Windows build and run `Kaho.exe`.
   No Python installation is required. These builds are unsigned previews, not
@@ -59,6 +59,12 @@ edits, local/cloud rewriting, dictionary, settings, and history.
 Wait for **Ready to dictate**, focus the destination app, hold **Right Alt**,
 speak, and release. ARM64 PCs automatically use native speech and rewrite
 workers; the launcher/UI still runs as x64.
+
+Select text and hold **Right Shift alone** to speak an edit (Right Ctrl if Right
+Shift is your recording hotkey). Cloud settings discover models and verify keys
+before saving. Bug reports require preview and confirmation. A signed MSIX
+packaging/update path is available for maintainers; publisher signing and clean-PC
+acceptance are still release gates, not completed certification.
 
 See the **[Windows setup and usage guide](docs/windows.md)** for installation,
 [editing selected text](docs/windows.md#edit-selected-text), keyboard shortcuts,
