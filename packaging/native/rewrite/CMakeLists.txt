@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(kaho_rewrite_runtime LANGUAGES C CXX)
+project(kaho_native_rewrite LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)

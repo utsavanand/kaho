@@ -1,6 +1,6 @@
 """Verify or regenerate the native Windows x64 Python 3.11-3.13 runtime lock.
 
-Run each supported interpreter: py -3.12 tools\\lock_windows.py --write
+Run each supported interpreter: py -3.12 packaging\\lock_windows.py --write
 Existing lock versions are retained as constraints, not silently upgraded.
 For intentional updates, supply --constraints with reviewed, unhashed pins.
 --check (the default) verifies the input digest, hashes and dependency closure
@@ -31,9 +31,9 @@ def render_lock(report, version):
         f"# Windows x64 CPython {version}; full runtime wheel closure.",
         "# Baseline: installed Windows runtime; NumPy 2.4.6 on Python 3.11",
         "# because NumPy 2.5 requires Python >=3.12.",
-        f"# Regenerate: py -{version} tools\\lock_windows.py --write",
+        f"# Regenerate: py -{version} packaging\\lock_windows.py --write",
         "# Existing pins are preserved; use --constraints for reviewed updates.",
-        "# Verify: python tools\\lock_windows.py --check",
+        "# Verify: python packaging\\lock_windows.py --check",
         f"# requirements-windows.txt sha256: {input_digest()}",
     ]
     for item in sorted(report["install"], key=lambda item: item["metadata"]["name"].lower()):

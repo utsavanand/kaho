@@ -1,5 +1,5 @@
-Kaho for Windows x64 - portable preview
-=====================================
+Kaho for Windows - ZIP preview
+=============================
 Read BUILD-INFO.json for the exact version and launcher signing status.
 An UNSIGNED build has no publisher authentication. Windows SmartScreen or your
 organization's policy may block it. A SHA256 match detects changed bytes, not

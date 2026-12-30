@@ -311,12 +311,32 @@ os._exit(0)
                 kernel.CloseHandle(handle)
 
     def test_persistent_worker_transcribes_synthetic_speech_and_silence_then_exits(self):
+        import pythoncom
+        import win32com.client
+
         model_path = Path(os.environ["KAHO_NATIVE_MODEL"])
-        corpus = model_path.parents[1] / "Kaho-Speech-Validation" / "short.wav"
-        with wave.open(str(corpus), "rb") as stream:
-            audio = np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").astype(np.float32) / 32768
         with (tempfile.TemporaryDirectory(prefix="kaho speech \u00e9 ") as directory,
               mock.patch("huggingface_hub.hf_hub_download") as download):
+            corpus = Path(directory) / "synthetic.wav"
+            pythoncom.CoInitialize()
+            try:
+                voice = win32com.client.Dispatch("SAPI.SpVoice")
+                voice.AllowAudioOutputFormatChangesOnNextSet = False
+                stream = win32com.client.Dispatch("SAPI.SpFileStream")
+                stream.Format.Type = 18
+                stream.Open(str(corpus), 3, False)
+                try:
+                    voice.AudioOutputStream = stream
+                    voice.Speak("The meeting is on Thursday at three. Please bring the report. "
+                                "Do not send the draft until Friday.")
+                finally:
+                    stream.Close()
+            finally:
+                pythoncom.CoUninitialize()
+            with wave.open(str(corpus), "rb") as stream:
+                self.assertEqual((stream.getframerate(), stream.getsampwidth(), stream.getnchannels()),
+                                 (16000, 2, 1))
+                audio = np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").astype(np.float32) / 32768
             # Exercise Unicode and spaces in the native model path, without duplicating model weights.
             copy = Path(directory) / "speech model.bin"
             os.link(model_path, copy)

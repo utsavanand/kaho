@@ -1,4 +1,4 @@
-# Windows frontend (experimental)
+# Kaho for Windows (preview)
 
 This is an upstream-oriented Windows implementation alongside the existing
 macOS app, not a replacement for it. The upstream DMG/Homebrew releases still
@@ -10,14 +10,36 @@ yet certified**. Native text insertion has been checked in a disposable Windows
 editor; that does not certify microphone quality, RDP delivery, or accessibility
 and focus behavior in your applications. See the verification section before
 relying on automatic paste.
+The Windows ZIP is a development preview, not yet equivalent to the signed
+macOS release. See the [Windows release alignment](../packaging/README.md#windows-release-alignment)
+requirements before treating it as a finished product distribution.
 
-## Portable Windows package
+## Quick start
+
+1. Use a [Windows ZIP app](#portable-windows-package), or
+   [install from source](#install-and-run-from-source). The macOS download is
+   not a Windows build.
+2. Open Kaho and wait for **Ready to dictate**. First use downloads the speech
+   model; rewriting downloads its separate model when first needed.
+3. Focus the app you want to type into, hold **Right Alt**, wait for
+   **Recording**, speak, and release. Alternatively, use Kaho's recording
+   button and copy the result yourself.
+4. To change existing text, follow [Edit selected text](#edit-selected-text).
+   Closing Kaho's window only hides it; use the tray's **Quit** to stop it.
+
+<a id="portable-windows-package"></a>
+
+## Windows ZIP app (preview)
 
 The standalone x64 candidate bundles Python, Tk and the native dependencies. The
 destination PC does not need Python, Git, or this checkout. It is an **unsigned
 experimental build**, not a signed Windows installer or a certified release.
 
-1. Copy `Kaho-2.4.18-windows-x64-unsigned.zip` and its adjacent `.zip.sha256` file
+Here, **portable** means an extract-and-run ZIP app without a setup wizard.
+It does not mean all data stays beside the EXE: settings/history live under
+`%LOCALAPPDATA%\Kaho`, and downloaded models use the Hugging Face cache.
+
+1. Copy `Kaho-2.4.19-windows-x64-unsigned.zip` and its adjacent `.zip.sha256` file
    from `build-release\windows` to the other Windows PC.
 2. Compare `Get-FileHash <zip-path> -Algorithm SHA256` with the provided checksum.
    Extract the entire ZIP into a permanent folder; keep `Kaho.exe` and `_internal`
@@ -52,22 +74,10 @@ and spawned subprocess startup. This is not a microphone or real-app paste test.
 
 ### Build a candidate
 
-Requires Windows x64 CPython 3.12 with Tkinter. Build tools and runtime dependencies
-are hash-locked and installed into an isolated environment, leaving `.venv` alone:
-
-```powershell
-.\packaging\release-windows.ps1
-# Or explicitly select the interpreter (also used in CI):
-.\packaging\release-windows.ps1 -Python (Get-Command python).Source
-```
-
-The build produces a portable ZIP, external SHA256 file, internal file/dependency
-manifests, Kaho/third-party notices, and smoke reports under `build-release\windows`.
-It verifies both the initial build and a relocated copy with a system-only PATH.
-The first candidate was built and checked locally; hosted CI and a fresh physical
-PC remain separate acceptance gates. Signing is opt-in and fails closed if the
-requested signing prerequisites are unavailable; an unsigned build stays labelled
-unsigned. No signing credentials, model cache, settings, history or logs are bundled.
+Maintainers can build and verify the ZIP with the
+[Windows packaging instructions](../packaging/README.md#windows-zip-preview).
+End users do not need the build tools. The app contains neither benchmarks nor
+downloaded model weights or user data.
 
 ### Automatic speech engine selection
 
@@ -119,7 +129,7 @@ weights. Missing/damaged native files or failed downloads produce an actionable
 error, not a silent slower fallback. Offline mode requires the selected engine's
 weights already cached; the engines do not share weight formats.
 To try the native override from an Intel/AMD source checkout, first run
-`.\.venv\Scripts\python.exe tools\speech_benchmark\build.py --runtime-only --fetch`.
+`.\.venv\Scripts\python.exe packaging\native\build_native.py --engine speech --fetch`.
 
 Native ARM64 synthetic benchmarks showed good short/medium latency, but long
 recordings had variable latency. This switch does not claim those stalls are
@@ -144,9 +154,9 @@ original text rather than silently falling back to emulated rewriting.
 
 The portable package includes both helper architectures and their licenses under
 `_internal\native-rewrite`. Text travels through anonymous pipes, not files or a
-network service. Performance/correctness tooling stays separate from the app:
-see [`tools/rewrite_runtime`](../tools/rewrite_runtime/README.md). Actual ARM64
-latency must be measured on the destination PC; no universal speedup is promised.
+network service. The [native worker build](../packaging/README.md#native-inference-workers)
+is independent of optional performance tooling. Actual ARM64 latency must be
+measured on the destination PC; no universal speedup is promised.
 
 ## Install and run from source
 
@@ -192,13 +202,12 @@ If PowerShell blocks scripts, follow your organization's policy. Equivalent step
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe tools\lock_windows.py --check
+.\.venv\Scripts\python.exe packaging\lock_windows.py --check
 $lock = .\.venv\Scripts\python.exe -c "import sys; print(f'requirements-windows-py{sys.version_info.major}{sys.version_info.minor}.lock')"
 .\.venv\Scripts\python.exe -m pip install --require-hashes --no-deps --only-binary=:all: -r $lock
 .\.venv\Scripts\python.exe -m pip check
 # On ARM64, prepare the native helper before launching (the installer does this):
-# .\.venv\Scripts\python.exe tools\speech_benchmark\build.py --runtime-only --fetch
-# .\.venv\Scripts\python.exe tools\rewrite_runtime\build.py --fetch
+# .\.venv\Scripts\python.exe packaging\native\build_native.py --fetch
 .\.venv\Scripts\python.exe kaho_windows.py
 ```
 
@@ -318,7 +327,7 @@ Microsoft documents the [audio-capture redirection controls and policy precedenc
 
 | Feature | Windows implementation |
 |---|---|
-| Local dictation | CPU/int8 faster-whisper, multilingual `base` by default; configurable model/language/microphone |
+| Local dictation | CTranslate2 CPU/int8 on x64, native whisper.cpp/F16 on ARM64; multilingual `base` by default; configurable model/language/microphone |
 | Hold, toggle, hands-free | Separate Hold/Tap modes plus combined hold-or-tap mode; double-tap latch in Hold mode; Escape cancellation |
 | Button recording | Start/stop/cancel, in-window transcript and explicit Copy; no external context or automatic paste |
 | Recording pill | Rounded, click-through 40px overlay with 22 audio bars, elapsed timer, phase dots and live words; widens for previews |
@@ -354,6 +363,8 @@ you press/release the instruction key, then release the recording key to finish.
 These are global, unsuppressed shortcuts. Left Alt can also activate application
 menus or participate in shortcuts such as Alt+Tab; those presses can trigger
 recording too. Right Alt can act as AltGr on some layouts; RDP must forward it.
+
+### Edit selected text
 
 To edit existing text with the default **Right Alt / Hold** binding:
 
@@ -481,7 +492,7 @@ preview stitching errors into the pasted transcript.
 - When foreground/modifier checks fail, text is copied for manual paste instead.
   This intentionally leaves the transcript on the clipboard.
 
-## Simulation and verification
+## Verification
 
 The Windows CI workflow is configured for pull requests and pushes to `main` and
 `windows-support`. It runs the locked source installer and shortcut setup on
@@ -493,13 +504,10 @@ It does not produce a signed installer or certify live microphone, RDP, or
 real-app paste behavior. Hosted CI must pass before merge.
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_cloud -v
+.\.venv\Scripts\python.exe -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_windows_speech tests.test_windows_rewrite tests.test_native_build tests.test_cloud -v
 .\.venv\Scripts\python.exe -m ruff check . packaging\Kaho.spec packaging\Kaho-windows.spec
 .\.venv\Scripts\python.exe -X utf8 tools\check_docs_sync.py
 .\.venv\Scripts\python.exe kaho_windows.py --self-test "$env:TEMP\kaho-smoke.json"
-.\.venv\Scripts\python.exe tools\simulate_windows.py --headless
-.\.venv\Scripts\python.exe tools\simulate_windows.py --audio-only
-.\.venv\Scripts\python.exe tools\simulate_windows.py --instruction-only
 ```
 
 ### Dependency lock maintenance
@@ -511,9 +519,9 @@ directly from the floating input manifest for release validation.
 Run the matching installed interpreter for each supported minor version:
 
 ```powershell
-py -3.11 tools\lock_windows.py --check
-py -3.12 tools\lock_windows.py --check
-py -3.13 tools\lock_windows.py --check
+py -3.11 packaging\lock_windows.py --check
+py -3.12 packaging\lock_windows.py --check
+py -3.13 packaging\lock_windows.py --check
 ```
 
 Verification downloads artifacts without installing them. Replace `--check` with
@@ -526,10 +534,7 @@ Isolated install/reinstall, native imports and the regression suite were verifie
 on Python 3.12. Hash/dependency compatibility was checked for 3.11-3.13, but native
 execution on 3.11/3.13 and fresh physical machines remains a CI/acceptance gate.
 
-The Windows frontend passed **126 automated tests and 5 audio-only real-Whisper
-checks**: ordinary speech, two quiet speech levels, silence and quiet background
-noise. These checks do not open the microphone or touch the clipboard/keyboard.
-Automated tests also cover AltGr alias handling, named microphone selection, keyboard-hook
+Automated tests cover AltGr alias handling, named microphone selection, keyboard-hook
 failure recovery, editable text/Copy and cancellation preserving the edited draft.
 Combined-mode tests cover the tap/hold boundary, repeat-key debouncing, cancellation,
 unavailable-state recovery, and Right Shift prompt spans with both recording gestures.
@@ -538,66 +543,17 @@ known-empty versus unavailable selections, and incomplete/oversized rewrites.
 Unrecognized instructions and failed rewrites keep a warning in the final status
 and diagnostic log, without logging the instruction or transcript.
 
-The instruction-only run passed **4 real-model checks** with Right Alt recording
-and Right Shift prompts: one start/stop with a marked instruction span, separate
-instruction transcription, and a two-paragraph rewrite of speech before and after
-the prompt even with Rewrite Off, plus expansion of a short message into 25
-numbered alternatives. It uses synthetic audio and no native keyboard, microphone
-or clipboard.
-
-The earlier full integration run passed **78 simulation checks**.
-An additional 30-round native clipboard restoration stress test passed
-(`tools\simulate_windows.py --headless --clipboard-only`).
-The simulation generates speech through Windows SAPI and uses real offline
-Whisper and Qwen models. A separate native Win32 text box receives real clipboard
-paste messages. It exercises consecutive dictations, hold/toggle/double-tap,
-all rewrite modes, spoken message edits and selection edits, copy fallback,
-long-audio previews/final output, cancellation during capture and actual rewriting,
-simulated microphone failure/recovery, paste guards, rich text/image clipboard
-restoration, newer-copy precedence, and settings/history/tray windows. It also
-clicks the main record/stop/copy buttons with real ASR and verifies that button
-recordings leave other windows and the clipboard untouched until Copy.
 Rendered Tk tests cover control states, tab layouts, shortcut migration, and
 transcript/preview recovery, both appearances, recording-pill sizing/native flags,
-audio-driven bars and macOS label synchronization; synthetic-window screenshots
-were inspected.
+audio-driven bars and macOS label synchronization.
 The relaunch regression also checks that both current and legacy launch signals
 restore the recording window and its controls rather than opening History.
 
-The visual-alignment run also exposed a native clipboard restoration crash.
-Restoration now allocates and transfers copied memory explicitly: older pywin32
-versions can misinterpret numeric strings/bytes as native handles. Numeric text
-and custom byte formats are included in every clipboard stress round, alongside
-rich text and images. A run is successful only if it exits cleanly after restoring
-the initial clipboard and shutting down; the printed functional-check count alone
-is not sufficient.
-
-**What is simulated:** the microphone producer, keyboard input, focus state and
-accessibility context in `--headless` mode. It is not proof of actual microphone
-quality, global-key delivery, focus preservation, or accessibility behavior in
-your applications. HTTP provider tests use a local server with synthetic keys;
-no paid/live provider was contacted. The single-instance test uses real Windows
-file locks.
-
-The simulation uses a temporary profile and synthetic text/audio only; it does not
-record the microphone or read real screen context in headless mode. It temporarily
-uses the clipboard and restores its previous supported formats unless another
-copy intervenes. Temporary audio and the test window are cleaned up. Both models
-must already be cached; simulation runs offline.
-Avoid concurrent clipboard activity: a detected outside copy aborts further writes
-rather than overwriting it. As with other processes, a native crash can prevent
-cleanup, so do not run the test with irreplaceable clipboard contents.
-
-On an **unlocked interactive desktop**, run without `--headless` to exercise real
-global input, foreground control and UI Automation against the disposable target:
-
-```powershell
-.\.venv\Scripts\python.exe tools\simulate_windows.py
-```
-
-Do not type or switch applications during that run. It refuses to run on a locked
-desktop rather than bypassing Windows protections. This interactive variant
-remains unverified in the development environment.
+Optional synthetic benchmark and desktop-simulation tools are a separate
+contribution, not required to build or run Kaho. Automated checks do not certify
+real microphone quality, global-key delivery, focus preservation, or
+accessibility behavior in your applications. HTTP provider tests use a local
+server with synthetic keys; no paid/live provider is contacted.
 
 ### Remaining differences and manual checks
 

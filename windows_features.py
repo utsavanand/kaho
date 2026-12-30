@@ -17,7 +17,7 @@ import cloud
 from windows_rewrite import CpuRewrite, NativeRewrite, RewriteCancelled
 from windows_speech import SPEECH_ENGINES, native_architecture, quiet_download_progress
 
-VERSION = "2.4.18-windows"
+VERSION = "2.4.19-windows"
 REWRITE_REPO = "unsloth/Qwen3-4B-Instruct-2507-GGUF"
 REWRITE_REVISION = "a06e946bb6b655725eafa393f4a9745d460374c9"
 REWRITE_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"

@@ -1,4 +1,4 @@
-// Persistent, pipe-only local speech worker. Never writes audio or transcripts to disk.
+// Persistent native speech worker. Never writes audio or transcripts to disk.
 #include "whisper.h"
 #include "json.hpp"
 #include <windows.h>
@@ -33,7 +33,7 @@ int wmain(int argc, wchar_t ** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     if (argc == 2 && std::wstring(argv[1]) == L"--self-test") {
-        send({{"ok", true}, {"architecture", BENCH_ARCH}, {"protocol", 1}});
+        send({{"ok", true}, {"architecture", SPEECH_ARCH}, {"protocol", 1}});
         return 0;
     }
     if (argc != 4) return 2;

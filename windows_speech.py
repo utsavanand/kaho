@@ -95,7 +95,7 @@ def selected_engine(settings, architecture=None):
 def runtime_directory():
     if getattr(sys, "frozen", False):
         return Path(sys._MEIPASS) / "native-speech"
-    return Path(__file__).resolve().parent / "build-release" / "speech-validation" / "native-speech"
+    return Path(__file__).resolve().parent / "build-release" / "native-runtime" / "native-speech"
 
 
 def native_executable():

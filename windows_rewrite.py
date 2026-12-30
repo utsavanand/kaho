@@ -66,7 +66,7 @@ class CpuRewrite:
 def runtime_directory():
     if getattr(sys, "frozen", False):
         return Path(sys._MEIPASS) / "native-rewrite"
-    return Path(__file__).resolve().parent / "build-release" / "rewrite-runtime" / "native-rewrite"
+    return Path(__file__).resolve().parent / "build-release" / "native-runtime" / "native-rewrite"
 
 
 def native_executable(architecture=None):

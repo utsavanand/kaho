@@ -7,14 +7,14 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 root = Path(SPECPATH).parent
 datas, binaries, hidden = [], [], []
-native_speech = root / "build-release" / "speech-validation" / "native-speech"
+native_speech = root / "build-release" / "native-runtime" / "native-speech"
 if not (native_speech / "SHA256SUMS.json").is_file():
-    raise RuntimeError("Build the native speech helpers with --runtime-only before packaging.")
+    raise RuntimeError("Run packaging/native/build_native.py before packaging.")
 # Keep the ARM64 helper as data: PyInstaller's x64 dependency scanner cannot analyze it.
 datas.append((str(native_speech), "native-speech"))
-native_rewrite = root / "build-release" / "rewrite-runtime" / "native-rewrite"
+native_rewrite = root / "build-release" / "native-runtime" / "native-rewrite"
 if not (native_rewrite / "SHA256SUMS.json").is_file():
-    raise RuntimeError("Build tools/rewrite_runtime/build.py before packaging.")
+    raise RuntimeError("Run packaging/native/build_native.py before packaging.")
 datas.append((str(native_rewrite), "native-rewrite"))
 for package in (
     "faster_whisper", "ctranslate2", "llama_cpp",

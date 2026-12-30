@@ -1,4 +1,4 @@
-// Persistent local rewrite worker. Text travels only through inherited anonymous pipes.
+// Persistent native rewrite worker. Text travels only through inherited anonymous pipes.
 #include "llama.h"
 #include "nlohmann/json.hpp"
 #include <windows.h>

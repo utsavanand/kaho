@@ -26,7 +26,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The existing environment needs Windows x64 CPython 3.11-3.13 with Tkinter. It was not changed.' }
     $Lock = Join-Path $PSScriptRoot "requirements-windows-py$PythonTag.lock"
     if (-not (Test-Path $Lock)) { throw "Missing runtime lock: $Lock" }
-    & $VenvPython (Join-Path $PSScriptRoot 'tools\lock_windows.py') --check
+    & $VenvPython (Join-Path $PSScriptRoot 'packaging\lock_windows.py') --check
     if ($LASTEXITCODE -ne 0) { throw 'Runtime lock verification failed.' }
     & $VenvPython -m pip --disable-pip-version-check install --require-hashes --only-binary=:all: --timeout 60 --retries 10 -r $Lock
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
@@ -35,12 +35,9 @@ try {
     $SpeechArchitecture = & $VenvPython -c "from windows_speech import native_architecture; print(native_architecture())"
     if ($LASTEXITCODE -ne 0) { throw 'Could not detect the native system architecture.' }
     if ($SpeechArchitecture -eq 'arm64') {
-        Write-Host 'ARM64 PC detected. Preparing native speech helpers using pinned build tools.'
-        & $VenvPython (Join-Path $PSScriptRoot 'tools\speech_benchmark\build.py') --runtime-only --fetch
-        if ($LASTEXITCODE -ne 0) { throw 'Native speech setup failed. No settings were changed.' }
-        Write-Host 'Preparing the native ARM64 rewrite engine (same cached Qwen model).'
-        & $VenvPython (Join-Path $PSScriptRoot 'tools\rewrite_runtime\build.py') --fetch
-        if ($LASTEXITCODE -ne 0) { throw 'Native rewrite setup failed. No settings were changed.' }
+        Write-Host 'ARM64 PC detected. Preparing native speech and rewrite helpers using pinned build tools.'
+        & $VenvPython (Join-Path $PSScriptRoot 'packaging\native\build_native.py') --fetch
+        if ($LASTEXITCODE -ne 0) { throw 'Native inference setup failed. No settings were changed.' }
     }
     Write-Host "Speech engine: Automatic ($SpeechArchitecture). Existing explicit preferences are preserved."
     if (-not $SkipShortcuts) {

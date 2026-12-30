@@ -13,6 +13,7 @@
   </p>
 
   <p><a href="https://github.com/utsavanand/kaho/releases/latest"><strong>Download for macOS</strong></a>
+  · <a href="docs/windows.md"><strong>Windows setup &amp; usage (experimental)</strong></a>
   · <a href="https://kaho.utsava.xyz">kaho.utsava.xyz</a>
   · <a href="https://github.com/utsavanand/kaho/releases/download/v1.7.8/sotto-explainer.mp4">3-minute explainer video</a></p>
 </div>
@@ -43,22 +44,27 @@ telemetry.
   see **Cloud AI** below. Nothing is sent unless you pick a provider.)
 - **Small** — one Python file, eight dependencies
 
-## Windows (experimental source port)
+## Windows (experimental)
 
-The upstream DMG, Homebrew install, and `kaho.py` require macOS. This branch
-includes a separate Windows CPU-based frontend: run
-`.\install-windows.ps1`, then open **Kaho** from Start or the desktop shortcut.
-Existing source installs can add the shortcuts with `.\create-windows-shortcuts.ps1`.
-Click **Start recording**, or hold
-**Right Alt** to dictate into another app.
-It includes hands-free recording, a tray/recording overlay, dictionary and
-screen context, spoken edits, local/cloud rewriting, settings, and history.
-See [Windows setup, parity matrix, and simulation](docs/windows.md) for verified
-coverage and remaining differences: different speech engine/CPU performance,
-Windows-specific desktop restrictions, and an
-[unsigned portable package](docs/windows.md#portable-windows-package) that does
-not require Python on the destination PC. The macOS
-installation steps and performance claims below do not apply to Windows.
+This branch includes a separate Windows frontend for **Windows 10/11 x64** and
+**Windows 11 ARM64**. It supports dictation, hands-free recording, selected-text
+edits, local/cloud rewriting, dictionary, settings, and history.
+
+- **Windows ZIP app:** extract the entire Windows build and run `Kaho.exe`.
+  No Python installation is required. These builds are unsigned previews, not
+  the macOS downloads linked above.
+- **From source:** with x64 Python 3.11-3.13 installed, run
+  `.\install-windows.ps1` from this checkout, then open **Kaho** from Start.
+
+Wait for **Ready to dictate**, focus the destination app, hold **Right Alt**,
+speak, and release. ARM64 PCs automatically use native speech and rewrite
+workers; the launcher/UI still runs as x64.
+
+See the **[Windows setup and usage guide](docs/windows.md)** for installation,
+[editing selected text](docs/windows.md#edit-selected-text), keyboard shortcuts,
+RDP troubleshooting, privacy, and remaining platform differences. The DMG,
+Homebrew instructions, Apple MLX details, and macOS performance claims elsewhere
+in this README do not apply to Windows.
 
 ## The menu
 
@@ -213,6 +219,10 @@ percentage, and "Ready to dictate" appears when it's done. To run at login:
 System Settings → General → Login Items.
 
 ## Usage
+
+For Windows shortcuts and selected-text editing, see the
+[Windows usage guide](docs/windows.md#quick-start). The instructions below are
+for macOS.
 
 Put your cursor where the text should go, hold <kbd>⌥ right Option</kbd>,
 speak, release. Double-tap instead to record hands-free; tap once to stop.

@@ -99,9 +99,7 @@ try {
         '-r', (Join-Path $root 'requirements-windows-py312.lock'),
         '-r', (Join-Path $PSScriptRoot 'requirements-windows-build.lock'))
     Invoke-Checked $pythonBuild @('-I', '-m', 'pip', '--isolated', 'check')
-    Invoke-Checked $pythonBuild @('-I', (Join-Path $root 'tools\speech_benchmark\build.py'),
-        '--runtime-only', '--fetch')
-    Invoke-Checked $pythonBuild @('-I', (Join-Path $root 'tools\rewrite_runtime\build.py'), '--fetch')
+    Invoke-Checked $pythonBuild @('-I', (Join-Path $PSScriptRoot 'native\build_native.py'), '--fetch')
     $assets = Join-Path $work 'assets'
     Invoke-Checked $pythonBuild @('-I', (Join-Path $PSScriptRoot 'windows-build-assets.py'), $root, $assets)
     $env:KAHO_WINDOWS_ICON = Join-Path $assets 'Kaho.ico'

@@ -1,9 +1,9 @@
 # Windows x64 CPython 3.13; full runtime wheel closure.
 # Baseline: installed Windows runtime; NumPy 2.4.6 on Python 3.11
 # because NumPy 2.5 requires Python >=3.12.
-# Regenerate: py -3.13 tools\lock_windows.py --write
+# Regenerate: py -3.13 packaging\lock_windows.py --write
 # Existing pins are preserved; use --constraints for reviewed updates.
-# Verify: python tools\lock_windows.py --check
+# Verify: python packaging\lock_windows.py --check
 # requirements-windows.txt sha256: de209bf5f3448f9d6040e252234bc034d3453c7db88053dd74ae567a863a7504
 anyio==4.15.1 \
     --hash=sha256:6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101

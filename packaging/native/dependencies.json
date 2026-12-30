@@ -4,6 +4,11 @@
     "revision": "96ec4d9823e9d0211944172da35f9f29134af990",
     "tag": "v1.9.6"
   },
+  "llama": {
+    "repository": "https://github.com/ggml-org/llama.cpp.git",
+    "revision": "0c1e57098bba43ac29e6e3b677cdceebdd22334f",
+    "source": "llama-cpp-python v0.3.36 vendor/llama.cpp"
+  },
   "llvm": {
     "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip",
     "sha256": "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158",
@@ -28,9 +33,5 @@
       "url": "https://raw.githubusercontent.com/nlohmann/json/v3.11.2/LICENSE.MIT",
       "sha256": "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14"
     }
-  },
-  "model": {
-    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
-    "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
   }
 }

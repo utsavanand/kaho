@@ -1,7 +1,0 @@
-{
-  "llama": {
-    "repository": "https://github.com/ggml-org/llama.cpp.git",
-    "revision": "0c1e57098bba43ac29e6e3b677cdceebdd22334f",
-    "source": "llama-cpp-python v0.3.36 vendor/llama.cpp"
-  }
-}

@@ -1,6 +1,6 @@
 # Packaging
 
-## Windows x64 portable preview
+## Windows ZIP preview
 
 `release-windows.ps1` builds a **standalone one-directory** Windows package:
 
@@ -18,15 +18,15 @@ It does not copy the repository, user profile, credentials or model cache.
 The tiny upstream VAD ONNX asset is required runtime data; downloaded speech
 and rewrite weights are not bundled. Existing macOS packaging is unchanged.
 The release script also builds hash-pinned x64/ARM64 whisper.cpp helpers under
-`build-release\speech-validation\native-speech`, and includes them with their
+`build-release\native-runtime\native-speech`, and includes them with their
 licenses. The launcher remains x64; Automatic speech selection detects the
 native Windows host and uses ARM64 inference on Snapdragon PCs. No benchmark
 or synthetic recordings enter the application package.
 The release also bundles pinned native ARM64/x64 llama.cpp rewrite helpers and
 licenses under `_internal\native-rewrite`. Local rewrite selection is automatic:
 ARM64 uses the native worker; Intel/AMD keeps the optimized x64 Python wheel.
-Rewrite weights are shared with the previous build. Standalone rewrite
-benchmarks under `tools\rewrite_runtime` are not bundled.
+Rewrite weights are shared with the previous build. Optional benchmarks and
+desktop-simulation tooling are neither required by this build nor bundled.
 
 Outputs are in `build-release\windows`: the clearly named `*-unsigned.zip`
 (or `*-signed-launcher.zip`), archive SHA256 sidecar, unpacked package with a
@@ -46,6 +46,54 @@ See [`WINDOWS-PORTABLE.txt`](WINDOWS-PORTABLE.txt) for extraction, optional
 per-user Start shortcut and removal instructions. The build never invokes the
 shortcut helper. This is a CPU preview, not clean-PC/hardware certification;
 unsigned builds may be blocked by SmartScreen or organizational policy.
+
+### Native inference workers
+
+The required inference sources, CMake projects, tool/source pins, and shared
+builder live under `packaging\native`. They are production build inputs, not
+benchmark tooling. To build only these workers:
+
+```powershell
+.\.venv\Scripts\python.exe packaging\native\build_native.py --fetch
+# Optionally select --engine speech or --engine rewrite.
+```
+
+The builder produces `build-release\native-runtime\native-speech` and
+`native-rewrite`, with x64/ARM64 executables, license notices, source provenance,
+and SHA-256 manifests. Build tools and upstream sources are pinned and cached
+locally. It does not download speech/rewrite weights or generate test recordings.
+
+Both rewrite paths retain the same Qwen model, ChatML prompts, greedy decoding,
+and clean-check confidence threshold. The x64 adapter computes that confidence
+through a single-token logits callback rather than materializing every input
+token's logits. Native workers use inherited anonymous pipes, retain models
+between requests, and exit if their parent exits. Cancelled native rewrites
+discard the worker and reload lazily on the next request.
+
+### Windows release alignment
+
+The established macOS product is the reference, not a separate Windows product
+with its own release standards. The current ZIP is an **experimental build
+artifact**, not a substitute for the macOS distribution experience.
+
+| Area | macOS product | Windows contribution |
+| --- | --- | --- |
+| No developer prerequisites | Self-contained `.app` in DMG/ZIP | Self-contained EXE folder; no Python required |
+| Installation and trust | Signed/notarized app, Applications placement, Homebrew option | Unsigned ZIP preview and optional shortcuts; launcher signing hook exists but is not a complete signed distribution |
+| Updates | In-app verified replacement | Notifications and manual replacement only |
+| Core interaction | Hold/tap, hands-free, recording pill, spoken edits | Same interaction and rewrite labels, with Windows key mappings; Tk/tray rendering differs |
+| Models | Local MLX inference; first-use downloads | Local CPU inference with first-use downloads; accuracy/latency are not equivalent |
+| Privacy and safety | Local by default, explicit cloud opt-in | Same intent, plus Windows-specific clipboard/focus safeguards |
+| Feature parity | Includes standalone selection hotkey, cloud transcription/discovery, report submission | These features are not implemented or fully matched |
+
+Before a supported Windows release, maintainers must approve the Windows
+installation/update approach, establish publisher signing and payload trust,
+define artifact naming/versioning and the update channel within the existing
+release process, and complete clean-machine
+install/upgrade/uninstall and interaction acceptance. A ZIP smoke check or an
+Authenticode signature on the launcher alone does not satisfy those gates.
+This contribution does not provision signing credentials, enable automatic
+publishing, or change the macOS release channel.
 
 Two ways to get Kaho, for two different audiences.
 

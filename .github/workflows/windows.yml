@@ -86,7 +86,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv\Scripts\python.exe -m pip check
       - name: Run Windows regression suite
-        run: .\.venv\Scripts\python.exe -X utf8 -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_windows_speech tests.test_windows_rewrite tests.test_speech_benchmark tests.test_cloud -v
+        run: .\.venv\Scripts\python.exe -X utf8 -m unittest tests.test_windows tests.test_windows_features tests.test_windows_ui tests.test_windows_speech tests.test_windows_rewrite tests.test_native_build tests.test_cloud -v
       - name: Verify native engines, Tk and subprocess startup without recording
         run: .\.venv\Scripts\python.exe kaho_windows.py --self-test "$env:RUNNER_TEMP\kaho-source-smoke.json"
 
